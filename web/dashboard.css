@@ -2384,7 +2384,8 @@ footer.app-footer {
     opacity: 0.55;
 }
 
-.import-files-table th[onclick] {
+.import-files-table th[onclick],
+.rules-table th[onclick] {
     cursor: pointer;
     user-select: none;
 }

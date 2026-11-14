@@ -305,7 +305,7 @@
 
                 <!-- Browse and edit: the list on the left, the editor beside it -->
                 <div id="rulesBrowse">
-                    <div class="import-hint rules-intro">A rule finds something in a transaction and does one or more things to it. Rules run from the top. For each thing a rule can do (the name, the envelope, what kind of transaction it is) the first rule that does it wins. Every budget uses the same rules. Changes apply to future imports; use <strong>Apply&hellip;</strong> to preview and update saved transactions too.</div>
+                    <div class="import-hint rules-intro">A rule finds something in a transaction and does one or more things to it. Rules run from the top. For each thing a rule can do (the name, the envelope, what kind of transaction it is) the first rule that does it wins. Every budget uses the same rules. When you add or change a rule, <strong>Preview &amp; save</strong> shows what it would change in saved transactions, and saving it there updates the ones you tick. Click a column heading to sort the list.</div>
                     <div class="rules-layout">
                         <section class="table-card rules-list-card">
                             <div class="rules-toolbar">
@@ -323,10 +323,10 @@
                                 <table class="txn-table rules-table">
                                     <thead>
                                         <tr>
-                                            <th style="width: 44px; text-align: right;" title="Rules run from 1 down">#</th>
-                                            <th>Rule</th>
-                                            <th>Does</th>
-                                            <th style="width: 56px; text-align: center;">On</th>
+                                            <th style="width: 44px; text-align: right;" title="Rules run from 1 down" onclick="rulesSortBy('order')">#<span id="rsort_order" class="sort-indicator"></span></th>
+                                            <th onclick="rulesSortBy('name')">Rule <span id="rsort_name" class="sort-indicator"></span></th>
+                                            <th onclick="rulesSortBy('does')">Does <span id="rsort_does" class="sort-indicator"></span></th>
+                                            <th style="width: 56px; text-align: center;" onclick="rulesSortBy('on')">On<span id="rsort_on" class="sort-indicator"></span></th>
                                             <th style="width: 280px;">Order and actions</th>
                                         </tr>
                                     </thead>
@@ -398,12 +398,11 @@
                     </div>
                     <div class="rules-regex-preview" id="ruleEditorPreview"></div>
                     <div class="rules-save-buttons">
-                        <button type="button" class="btn-modal-save" id="btnRuleSave" onclick="saveRuleFromForm()">Add rule</button>
+                        <button type="button" class="btn-modal-save" id="btnRuleSave" onclick="saveRuleFromForm()"
+                            title="See which saved transactions this rule would change. The rule is saved when you press Save rule on the next screen.">Preview &amp; save&hellip;</button>
                         <button type="button" class="btn-modal-cancel" id="btnRuleCancel" onclick="cancelRuleForm()" hidden>Cancel</button>
-                        <button type="button" class="btn-refresh" id="btnRuleRerun" onclick="reviewRuleFromForm()"
-                            title="See which saved transactions this rule would change, and choose which ones to update. Nothing changes until you press Apply.">Preview &amp; apply&hellip;</button>
                     </div>
-                    <div class="import-hint" id="ruleRerunHint">Preview &amp; apply works on the rule as it is in this form, even before you save it.</div>
+                    <div class="import-hint" id="ruleRerunHint">Next you will see what this rule would change in your saved transactions, and can save it from there.</div>
                 </div>
                         </aside>
                     </div>
@@ -670,17 +669,16 @@
         <section class="controls-card" id="sharedFilterBar">
             <!-- Preset Timeframe Buttons -->
             <div class="presets-row">
-                <button class="preset-btn" data-preset="this_week" onclick="applyPreset('this_week')">This Week</button>
-                <button class="preset-btn" data-preset="last_week" onclick="applyPreset('last_week')">Last Week</button>
-                <button class="preset-btn" data-preset="this_month" onclick="applyPreset('this_month')">This Month</button>
-                <button class="preset-btn" data-preset="last_month" onclick="applyPreset('last_month')">Last Month</button>
-                <button class="preset-btn" data-preset="this_year" onclick="applyPreset('this_year')">This Year</button>
-                <button class="preset-btn" data-preset="last_year" onclick="applyPreset('last_year')">Last Year</button>
-                <button class="preset-btn" data-preset="last_7_days" onclick="applyPreset('last_7_days')">Last 7 Days</button>
-                <button class="preset-btn active" data-preset="last_30_days" onclick="applyPreset('last_30_days')">Last 30 Days</button>
-                <button class="preset-btn" data-preset="ytd" onclick="applyPreset('ytd')">Year to Date</button>
-                <button class="preset-btn" data-preset="last_365_days" onclick="applyPreset('last_365_days')">Last 365 Days</button>
                 <button class="preset-btn" data-preset="all_time" onclick="applyPreset('all_time')">All Time</button>
+                <button class="preset-btn" data-preset="last_year" onclick="applyPreset('last_year')">Last Year</button>
+                <button class="preset-btn" data-preset="last_365_days" onclick="applyPreset('last_365_days')">Last 365 Days</button>
+                <button class="preset-btn" data-preset="ytd" onclick="applyPreset('ytd')">Year to Date</button>
+                <button class="preset-btn" data-preset="last_month" onclick="applyPreset('last_month')">Last Month</button>
+                <button class="preset-btn active" data-preset="last_30_days" onclick="applyPreset('last_30_days')">Last 30 Days</button>
+                <button class="preset-btn" data-preset="this_month" onclick="applyPreset('this_month')">This Month</button>
+                <button class="preset-btn" data-preset="last_week" onclick="applyPreset('last_week')">Last Week</button>
+                <button class="preset-btn" data-preset="last_7_days" onclick="applyPreset('last_7_days')">Last 7 Days</button>
+                <button class="preset-btn" data-preset="this_week" onclick="applyPreset('this_week')">This Week</button>
                 <div class="preset-dates">
                     <label for="filterStartDate">Start</label>
                     <input type="date" id="filterStartDate" class="input-date" onchange="onCustomDateChange()">

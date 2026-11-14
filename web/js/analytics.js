@@ -394,9 +394,6 @@ function applyPreset(presetKey) {
     } else if (presetKey === 'last_month') {
         startDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
         endDate = new Date(today.getFullYear(), today.getMonth(), 0, 23, 59, 59, 999);
-    } else if (presetKey === 'this_year') {
-        startDate = new Date(today.getFullYear(), 0, 1);
-        endDate = new Date(today.getFullYear(), 11, 31, 23, 59, 59, 999);
     } else if (presetKey === 'last_year') {
         startDate = new Date(today.getFullYear() - 1, 0, 1);
         endDate = new Date(today.getFullYear() - 1, 11, 31, 23, 59, 59, 999);

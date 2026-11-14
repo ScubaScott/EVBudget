@@ -1,5 +1,24 @@
 [
   {
+    "version": "4.1",
+    "date": "2026-11-14",
+    "title": "Making a rule is one step, sortable rule list, time buttons in order",
+    "notes": [
+      {
+        "type": "improved",
+        "text": "Import > Rules: press Preview & save to see what a rule would change in your saved transactions, then Save rule on that screen saves it and updates the ones you tick. You can no longer apply a rule and forget to save it. If a rule matches nothing, you are told so and can still save it or cancel."
+      },
+      {
+        "type": "new",
+        "text": "Click a column heading (#, Rule, Does, On) in the rule list to sort it. The up and down arrows work when the list is sorted by #."
+      },
+      {
+        "type": "improved",
+        "text": "On Spending and Income, the time buttons now run from oldest to newest. This Year was removed because Year to Date shows the same thing."
+      }
+    ]
+  },
+  {
     "version": "4.0",
     "date": "2026-11-05",
     "title": "Sync your bank directly, and accounts come first",

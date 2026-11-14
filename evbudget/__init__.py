@@ -1,3 +1,3 @@
 """EVBudget: local envelope budgeting dashboard (standard library only)."""
 
-VERSION = "4.0"
+VERSION = "4.1"

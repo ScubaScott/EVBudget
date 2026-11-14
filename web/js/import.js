@@ -805,7 +805,6 @@ async function openRuleModal(phrase, envelope) {
     ruleModalOpen = true;
     document.getElementById('btnRuleSave').textContent = 'Add rule';
     document.getElementById('btnRuleCancel').hidden = false;
-    document.getElementById('btnRuleRerun').hidden = true;
     document.getElementById('ruleRerunHint').hidden = true;
     onRuleFormChange();
     document.getElementById('ruleModalOverlay').classList.add('active');
@@ -817,7 +816,6 @@ function closeRuleModal() {
     ruleModalOpen = false;
     document.getElementById('ruleModalOverlay').classList.remove('active');
     document.getElementById('ruleEditorCard').appendChild(document.getElementById('ruleForm'));
-    document.getElementById('btnRuleRerun').hidden = false;
     document.getElementById('ruleRerunHint').hidden = false;
     resetRuleForm();
 }
@@ -925,6 +923,7 @@ async function importCommit() {
 let rulesData = [];            // every rule, in the order they run
 let rulesEnvelopes = [];
 let ruleFilter = 'all';
+let ruleSort = { col: 'order', asc: true };   // the rule list; run order unless a heading was clicked
 let editingRuleId = null;
 let rulePreviewTimer = null;
 let rulePreviewSeq = 0;
@@ -1014,14 +1013,41 @@ function ruleGroupMatches(r) {
     }
 }
 
+function rulesSortBy(col) {
+    if (ruleSort.col === col) ruleSort.asc = !ruleSort.asc;
+    else ruleSort = { col, asc: col !== 'on' };
+    renderImportRules();
+}
+
+function ruleSortKey(col, r, i) {
+    switch (col) {
+        case 'name': return (r.name || r.phrase || '').toLowerCase();
+        case 'does': return [r.set_envelope, r.set_payee, r.set_kind].filter(Boolean).join(' ').toLowerCase();
+        case 'on': return r.active ? 1 : 0;
+        default: return i;
+    }
+}
+
 function renderImportRules() {
     const q = (document.getElementById('ruleSearch').value || '').trim().toLowerCase();
     const attention = rulesData.filter(r => r.problem).length;
     document.getElementById('ruleAttentionCount').textContent = attention ? `(${attention})` : '';
     const last = rulesData.length - 1;
+    const inRunOrder = ruleSort.col === 'order' && ruleSort.asc;
+    ['order', 'name', 'does', 'on'].forEach(c => {
+        const el = document.getElementById('rsort_' + c);
+        if (el) el.textContent = c === ruleSort.col ? (ruleSort.asc ? ' ▲' : ' ▼') : '';
+    });
+    const dir = ruleSort.asc ? 1 : -1;
     const rows = rulesData.map((r, i) => ({ r, i }))
         .filter(({ r }) => ruleGroupMatches(r))
-        .filter(({ r }) => !q || [r.name, r.phrase, r.set_payee, r.set_envelope, r.set_kind].some(v => (v || '').toLowerCase().includes(q)));
+        .filter(({ r }) => !q || [r.name, r.phrase, r.set_payee, r.set_envelope, r.set_kind].some(v => (v || '').toLowerCase().includes(q)))
+        .sort((a, b) => {
+            const x = ruleSortKey(ruleSort.col, a.r, a.i), y = ruleSortKey(ruleSort.col, b.r, b.i);
+            return x < y ? -dir : x > y ? dir : a.i - b.i;
+        });
+    const moveOff = inRunOrder ? '' : ' disabled';
+    const moveHint = inRunOrder ? '' : 'Sort by # to change the order';
     document.getElementById('rulesBody').innerHTML = rows.length === 0
         ? '<tr><td colspan="5" class="import-more">No rules here.</td></tr>'
         : rows.slice(0, 400).map(({ r, i }) => `<tr class="${r.active ? '' : 'excluded-row'}">
@@ -1032,10 +1058,10 @@ function renderImportRules() {
             <td>${ruleDoes(r)}</td>
             <td style="text-align:center;"><input type="checkbox" class="txn-checkbox" ${r.active ? 'checked' : ''} onchange="toggleImportRule(${r.id}, this.checked)"></td>
             <td style="white-space:nowrap;">
-                <button type="button" class="btn-env-icon" title="Move to the top" ${i === 0 ? 'disabled' : ''} onclick="moveImportRule(${r.id}, 'top')">&#10514;</button>
-                <button type="button" class="btn-env-icon" title="Move up" ${i === 0 ? 'disabled' : ''} onclick="moveImportRule(${r.id}, 'up')">&uarr;</button>
-                <button type="button" class="btn-env-icon" title="Move down" ${i === last ? 'disabled' : ''} onclick="moveImportRule(${r.id}, 'down')">&darr;</button>
-                <button type="button" class="btn-env-icon" title="Move to the bottom" ${i === last ? 'disabled' : ''} onclick="moveImportRule(${r.id}, 'bottom')">&#10515;</button>
+                <button type="button" class="btn-env-icon" title="${moveHint || 'Move to the top'}" ${i === 0 || moveOff ? 'disabled' : ''} onclick="moveImportRule(${r.id}, 'top')">&#10514;</button>
+                <button type="button" class="btn-env-icon" title="${moveHint || 'Move up'}" ${i === 0 || moveOff ? 'disabled' : ''} onclick="moveImportRule(${r.id}, 'up')">&uarr;</button>
+                <button type="button" class="btn-env-icon" title="${moveHint || 'Move down'}" ${i === last || moveOff ? 'disabled' : ''} onclick="moveImportRule(${r.id}, 'down')">&darr;</button>
+                <button type="button" class="btn-env-icon" title="${moveHint || 'Move to the bottom'}" ${i === last || moveOff ? 'disabled' : ''} onclick="moveImportRule(${r.id}, 'bottom')">&#10515;</button>
                 <button type="button" class="btn-inline-action btn-inline-cancel" title="Preview what this rule would change in saved transactions, and choose which to update" onclick="reviewSavedRule(${r.id})">Apply&hellip;</button>
                 <button type="button" class="btn-inline-action btn-inline-cancel" onclick="editImportRule(${r.id})">Edit</button>
                 <button type="button" class="btn-env-icon delete" title="Delete rule" onclick="deleteImportRule(${r.id})">&times;</button></td>
@@ -1126,7 +1152,7 @@ function resetRuleForm() {
     document.getElementById('ruleRenameTo').value = '';
     document.getElementById('ruleIncomeLabel').value = '';
     document.getElementById('ruleKind').value = 'expense';
-    document.getElementById('btnRuleSave').textContent = 'Add rule';
+    document.getElementById('btnRuleSave').textContent = 'Preview & save…';
     document.getElementById('ruleEditorTitle').textContent = 'New rule';
     document.getElementById('btnRuleCancel').hidden = true;
     document.getElementById('ruleEditorPreview').innerHTML = '';
@@ -1155,7 +1181,7 @@ function editImportRule(id) {
     if (r.set_kind) document.getElementById('ruleKind').value = r.set_kind;
     document.getElementById('ruleIncomeLabel').value = r.set_income_label || '';
     document.getElementById('ruleDoReview').checked = !!r.set_needs_review;
-    document.getElementById('btnRuleSave').textContent = 'Save changes';
+    document.getElementById('btnRuleSave').textContent = 'Preview & save…';
     document.getElementById('ruleEditorTitle').textContent = 'Edit rule';
     document.getElementById('btnRuleCancel').hidden = false;
     onRuleFormChange();
@@ -1190,24 +1216,27 @@ function reviewDiff(c) {
 }
 
 // scope: 'rule' (with the rule body) or 'all'
-async function openReview(scope, rule, label) {
+// opts.save: {body, editingId} when the rule is not saved yet; the review screen then saves it
+async function openReview(scope, rule, label, opts) {
+    const save = opts && opts.save ? opts.save : null;
     await showImportSub('rules', true);
     const box = document.getElementById('rulesReview');
     document.getElementById('rulesBrowse').hidden = true;
     box.hidden = false;
-    document.getElementById('reviewTitle').textContent = scope === 'all' ? 'Apply all rules' : `Apply "${label}"`;
+    document.getElementById('reviewTitle').textContent = scope === 'all' ? 'Apply all rules'
+        : save ? `Save rule "${label}"` : `Apply "${label}"`;
     document.getElementById('reviewSub').textContent = 'Checking your saved transactions…';
     document.getElementById('reviewBody').innerHTML = '';
     document.getElementById('btnReviewApply').disabled = true;
     try {
         const res = await apiPost('/api/rules/review', { scope, rule });
-        if (res.changes.length === 0) {
+        if (res.changes.length === 0 && !save) {
             closeReview();
             showToast(scope === 'all' ? `Checked ${res.checked.toLocaleString()} transactions. Nothing would change.`
                 : `"${label}" has nothing to change in your saved transactions.`);
             return;
         }
-        review = { scope, rule, label, changes: res.changes, picked: new Set(), show: 'all', limit: REVIEW_CHUNK, checked: res.checked };
+        review = { scope, rule, label, changes: res.changes, picked: new Set(), show: 'all', limit: REVIEW_CHUNK, checked: res.checked, save };
         // Rows you never edited start ticked. Rows you edited by hand start unticked: tick them to let the rule replace your edit.
         res.changes.forEach(c => { if (!c.edited_by_hand) review.picked.add(c.txn_id); });
         document.querySelectorAll('#reviewFilterToggle .segmented-btn').forEach(b => b.classList.toggle('active', b.dataset.show === 'all'));
@@ -1240,8 +1269,17 @@ function renderReview() {
     if (!review) return;
     const vis = reviewVisible();
     const shown = vis.slice(0, review.limit);
+    let emptyMsg = 'Nothing in this view.';
+    if (review.changes.length === 0) {
+        emptyMsg = review.checked === 0
+            ? 'No saved transactions match this rule. Check the Find settings. If it is meant for future imports only, you can still save it.'
+            : `Matches ${review.checked.toLocaleString()} saved transaction${review.checked === 1 ? '' : 's'}, but none would change.`;
+    }
     document.getElementById('reviewBody').innerHTML = shown.map(reviewRowHtml).join('') ||
-        '<tr><td colspan="6" class="import-more">Nothing in this view.</td></tr>';
+        `<tr><td colspan="6" class="import-more">${escapeHtml(emptyMsg)}</td></tr>`;
+    const noChanges = review.changes.length === 0;
+    document.getElementById('reviewFilterToggle').hidden = noChanges;
+    document.getElementById('reviewSelectAll').closest('label').hidden = noChanges;
     const more = document.getElementById('reviewMore');
     more.hidden = vis.length <= shown.length;
     more.innerHTML = vis.length > shown.length
@@ -1250,9 +1288,10 @@ function renderReview() {
     const total = review.changes.length, n = review.picked.size;
     const edited = review.changes.filter(c => c.edited_by_hand);
     const editedPicked = edited.filter(c => review.picked.has(c.txn_id)).length;
-    document.getElementById('reviewSub').textContent = review.scope === 'all'
+    document.getElementById('reviewSub').textContent = (review.scope === 'all'
         ? `Checked ${review.checked.toLocaleString()} transactions with every rule. ${total.toLocaleString()} would change. Untick anything you don't want changed.`
-        : `Matches ${review.checked.toLocaleString()} saved transaction${review.checked === 1 ? '' : 's'}; ${total.toLocaleString()} would change. Untick anything you don't want changed.`;
+        : `Matches ${review.checked.toLocaleString()} saved transaction${review.checked === 1 ? '' : 's'}; ${total.toLocaleString()} would change. Untick anything you don't want changed.`)
+        + (review.save ? ' The rule is saved when you press Save rule; Cancel goes back to the form without saving.' : '');
     document.getElementById('reviewEditedCount').textContent = edited.length ? `(${edited.length.toLocaleString()})` : '';
     document.getElementById('reviewCount').textContent = `${n.toLocaleString()} of ${total.toLocaleString()} selected`;
     const all = document.getElementById('reviewSelectAll');
@@ -1262,8 +1301,13 @@ function renderReview() {
     document.getElementById('reviewWarn').textContent = editedPicked
         ? `${editedPicked.toLocaleString()} hand-edited row${editedPicked === 1 ? ' is' : 's are'} ticked and will be overwritten.` : '';
     const apply = document.getElementById('btnReviewApply');
-    apply.textContent = `Apply ${n.toLocaleString()} selected`;
-    apply.disabled = n === 0;
+    if (review.save) {
+        apply.textContent = n ? `Save rule and apply ${n.toLocaleString()} selected` : 'Save rule';
+        apply.disabled = false;
+    } else {
+        apply.textContent = `Apply ${n.toLocaleString()} selected`;
+        apply.disabled = n === 0;
+    }
 }
 
 function reviewPick(id, checked) {
@@ -1296,9 +1340,37 @@ function closeReview() {
 }
 
 async function applyReview() {
-    if (!review || review.picked.size === 0) return;
+    if (!review || (review.picked.size === 0 && !review.save)) return;
     const apply = document.getElementById('btnReviewApply');
     apply.disabled = true;
+    if (review.save) {
+        const { body, editingId } = review.save;
+        const picked = [...review.picked];
+        const wasEdit = !!editingId;
+        const label = review.label;
+        let saved;
+        try {
+            saved = await apiPost('/api/rules/save', body);
+        } catch (err) {
+            showToast('Could not save the rule: ' + err.message, true);
+            apply.disabled = false;
+            return;
+        }
+        let changed = 0, applyErr = null;
+        if (picked.length) {
+            try {
+                const res = await apiPost('/api/rules/review/apply', { scope: 'rule', rule: review.rule, txn_ids: picked });
+                changed = res.changed;
+            } catch (err) { applyErr = err; }
+        }
+        closeReview();
+        resetRuleForm();
+        await loadImportRules();
+        if (picked.length) await refreshTransactions();
+        if (applyErr) showToast(`Rule saved, but applying it failed: ${applyErr.message}`, true);
+        else showToast(`Rule ${wasEdit ? 'updated' : 'added'}: "${label}"` + (picked.length ? `. Changed ${changed.toLocaleString()} saved transaction${changed === 1 ? '' : 's'}.` : '.'));
+        return saved;
+    }
     try {
         const res = await apiPost('/api/rules/review/apply', { scope: review.scope, rule: review.rule, txn_ids: [...review.picked] });
         const label = review.scope === 'all' ? 'Rules' : `"${review.label}"`;
@@ -1314,11 +1386,6 @@ async function applyReview() {
 // The three ways in
 function reviewAllRules() { openReview('all', null, ''); }
 
-function reviewRuleFromForm() {
-    const body = ruleFormData();
-    openReview('rule', body, body.name || body.phrase || 'This rule');
-}
-
 function reviewSavedRule(id) {
     const r = rulesData.find(x => x.id === id);
     if (r) openReview('rule', ruleBodyFromStored(r), r.name || r.phrase || 'This rule');
@@ -1333,22 +1400,18 @@ async function saveRuleFromForm() {
         const cur = rulesData.find(x => x.id === editingRuleId);
         body.active = cur ? cur.active : 1;
     }
+    if (!ruleModalOpen) {
+        // One path: preview first, and the review screen's Save rule button saves it
+        await openReview('rule', ruleBodyFromStored(body), body.name || body.phrase || 'This rule', { save: { body, editingId: editingRuleId } });
+        return;
+    }
     try {
         const saved = await apiPost('/api/rules/save', body);
-        if (ruleModalOpen) {
-            // Opened from the import screen: stay here and update the rows being imported
-            closeRuleModal();
-            await loadImportRules();
-            const updated = importApplyNewRule(body, saved.id);
-            showToast(`Rule added: "${body.name || body.phrase}"` + (updated ? ` (${updated} other row${updated === 1 ? '' : 's'} updated)` : ''));
-            return saved;
-        }
-        const p = await apiPost('/api/rules/preview', body);
-        resetRuleForm();
+        // Opened from the import screen: stay here and update the rows being imported
+        closeRuleModal();
         await loadImportRules();
-        showToast(`Rule ${wasEdit ? 'updated' : 'added'}.`);
-        // Offer the same preview-and-choose screen when the rule would change saved transactions; Back skips it
-        if (p.would_change > 0) await openReview('rule', body, body.name || body.phrase || 'This rule');
+        const updated = importApplyNewRule(body, saved.id);
+        showToast(`Rule added: "${body.name || body.phrase}"` + (updated ? ` (${updated} other row${updated === 1 ? '' : 's'} updated)` : ''));
         return saved;
     } catch (err) {
         showToast('Could not save the rule: ' + err.message, true);
