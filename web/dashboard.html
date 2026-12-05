@@ -137,6 +137,25 @@
                     </div>
                 </div>
                 <div id="sfErrors" class="sf-errors" hidden></div>
+                <div id="sfNotice" class="sf-errors sf-notes-only" hidden></div>
+                <div id="sfBoard" hidden>
+                    <div id="sfMetrics" class="sf-metrics"></div>
+                    <div class="table-responsive-container">
+                        <table class="txn-table sf-banks">
+                            <thead>
+                                <tr>
+                                    <th>Account</th>
+                                    <th>Bank</th>
+                                    <th title="When SimpleFIN last got news from this bank. Newer transactions can't come in until it checks again.">Last updated by SimpleFIN</th>
+                                    <th title="Learned from your own syncs: the time of day SimpleFIN usually gets news from this bank">Usually updates</th>
+                                    <th title="As of your last download. Current: the next usual time hadn't come yet. Due now: within that time, or up to an hour past it. Late: more than an hour past it (or, while still learning, no news for over a day).">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="sfBanksBody"></tbody>
+                        </table>
+                    </div>
+                    <div id="sfLeftOut" class="sf-leftout"></div>
+                </div>
                 <div id="sfAccounts" hidden>
                     <div class="import-hint" id="sfAccountsIntro"></div>
                     <div class="table-responsive-container">
@@ -158,6 +177,7 @@
                         <button type="button" class="btn-modal-save" onclick="sfSaveAccounts()">Save and review &rarr;</button>
                     </div>
                 </div>
+                <div id="sfFine" class="sf-fine" hidden></div>
             </section>
 
             <!-- Step 1: choose files -->

@@ -127,17 +127,22 @@ def envelope_states(conn: Any, as_of: date) -> Dict[str, Any]:
         eid = e["id"]
         balance = bal.get(eid, 0)
         carry_in = carry.get(eid, 0)
+        # Leftover money raises this month's target; an overdraft does not lower it. The overdraft stays in the
+        # balance and is paid back by the next fill, but the month's target is never less than its budget.
+        carry_up = max(carry_in, 0)
         budget = to_cents(e["effective_budget"])
         active_bills = [b for b in e["bills"] if b["active"]]
         marker: Optional[float]
+        # Whether leftover money is added on top of this month's budget (bills and goals have their own targets)
+        carry_added = e["kind"] == "spending" or (e["kind"] == "bill" and not active_bills)
         goal_info: Dict[str, Any] = {}
         if e["kind"] == "bill" and active_bills:
             capacity = float(sum(b["amount_cents"] for b in active_bills))
             marker = sum(_bill_marker_cents(b, as_of, G) for b in active_bills)
             mode = "accrue"
         elif e["kind"] == "bill":
-            capacity = carry_in + budget
-            marker = carry_in + budget * ((as_of.day) / dim)
+            capacity = carry_up + budget
+            marker = carry_up + budget * ((as_of.day) / dim)
             mode = "accrue"
         elif e["kind"] == "goal":
             # No date, so no "should have by now" line: the bar simply fills toward the goal amount.
@@ -152,15 +157,15 @@ def envelope_states(conn: Any, as_of: date) -> Dict[str, Any]:
                 "pct": int(max(0, balance) * 100 // goal) if goal > 0 else None,
             }
         else:
-            capacity = float(carry_in + budget)
-            marker = carry_in + budget * (1 - f_month)
+            capacity = float(carry_up + budget)
+            marker = carry_up + budget * (1 - f_month)
             mode = "pace_down"
 
         if balance < 0:
             status = "overdrawn"
         elif e["kind"] == "goal":
             status = "open" if not goal_info["goal"] else ("reached" if balance >= e["goal_cents"] else "saving")
-        elif balance > 0 and balance >= capacity:  # includes a target of zero or less (a carried-in deficit)
+        elif balance > 0 and balance >= capacity:  # includes a budget of zero
             status = "funded"
         elif marker is not None and balance < marker * 0.9:
             status = "behind"
@@ -172,7 +177,7 @@ def envelope_states(conn: Any, as_of: date) -> Dict[str, Any]:
             "balance": to_dollars(balance), "capacity": to_dollars(int(capacity)),
             "marker": None if marker is None else to_dollars(int(round(marker))),
             "gap": None if marker is None else to_dollars(int(round(marker - balance))),
-            "carry_in": to_dollars(carry_in), "budget": e["effective_budget"], "marker_mode": mode, "status": status,
+            "carry_in": to_dollars(carry_in), "carry_added": carry_added, "budget": e["effective_budget"], "marker_mode": mode, "status": status,
             "next_due": due_dates[0] if due_dates else None,
             "overdue": any(b["overdue"] for b in active_bills),
             **goal_info,

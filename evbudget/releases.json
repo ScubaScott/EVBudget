@@ -1,5 +1,28 @@
 [
   {
+    "version": "4.2",
+    "date": "2026-12-05",
+    "title": "Bank sync at a glance, and envelope targets after an overspent month",
+    "notes": [
+      {
+        "type": "new",
+        "text": "Import > Bank sync now learns the time of day each of your banks usually sends news to SimpleFIN, bank by bank, and suggests the best time to sync. It learns from your own syncs, so a bank needs to be seen on five different days first."
+      },
+      {
+        "type": "improved",
+        "text": "The Bank sync box is now easier to read: the best time to sync, your last download and today's downloads are shown as large figures, one table lists each account with when it was last updated, when it usually updates and whether it is Current, Due now or Late, and the explanations sit in small print at the bottom."
+      },
+      {
+        "type": "improved",
+        "text": "Once EVBudget knows a bank's usual time, it calls that bank Late only when that time has come and gone, not just because a day has passed. Times when several banks were refreshed together by hand don't change their usual times."
+      },
+      {
+        "type": "fixed",
+        "text": "An envelope that was overspent last month no longer shows a negative budget. Its target this month is its full budget, and paying back last month's overspending comes first."
+      }
+    ]
+  },
+  {
     "version": "4.1",
     "date": "2026-11-14",
     "title": "Making a rule is one step, sortable rule list, time buttons in order",

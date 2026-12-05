@@ -404,6 +404,164 @@ class SyncFlowTests(TempAppCase):
         c.close()
 
 
+class RefreshPatternTests(TempAppCase):
+    """Learning when each bank updates at SimpleFIN, bank by bank, from the update times in each download."""
+
+    NOW = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
+
+    def log(self, conn, key, bank, day, hh, mm=0, seen=None):
+        when = datetime(2026, 11, day, hh, mm, tzinfo=timezone.utc).isoformat()
+        simplefin.record_refreshes(conn, [{"key": key, "connection": bank, "updated": when}], seen or {}, now=self.NOW)
+
+    def pattern(self, conn, **kw):
+        return simplefin.refresh_pattern(conn, tz=timezone.utc, **kw)
+
+    def by_bank(self, p):
+        return {c["connection"]: c for c in p["connections"]}
+
+    def test_log_keeps_distinct_times_seeds_from_seen_and_drops_old_ones(self):
+        conn = self.conn()
+        old = datetime(2026, 5, 1, 10, 0, tzinfo=timezone.utc).isoformat()
+        self.log(conn, "C1|A1", "Wells", 10, 10, 20, seen={"C1|A1": {"updated": old}})   # the old reading is past the keep window
+        self.log(conn, "C1|A1", "Wells", 10, 10, 20)                                       # same time again
+        self.log(conn, "C1|A1", "Wells", 11, 10, 25)
+        times = simplefin.load_refresh_log(conn)["C1|A1"]["times"]
+        self.assertEqual(len(times), 2)
+        seed = datetime(2026, 11, 3, 9, 0, tzinfo=timezone.utc).isoformat()
+        self.log(conn, "C2|A2", "Chase", 12, 6, 5, seen={"C2|A2": {"updated": seed}})
+        self.assertEqual(len(simplefin.load_refresh_log(conn)["C2|A2"]["times"]), 2)         # first time logged: seen value kept
+        conn.close()
+
+    def test_each_bank_gets_its_own_usual_time_and_odd_times_are_listed_apart(self):
+        conn = self.conn()
+        for day in range(1, 8):
+            self.log(conn, "W|1", "Wells Fargo", day, 10, 20 + day % 3)
+            self.log(conn, "W|2", "Wells Fargo", day, 10, 20 + day % 3)   # a second account, same update: counts once
+            self.log(conn, "C|1", "Chase", day, 6, 5)
+        self.log(conn, "C|1", "Chase", 8, 16, 21)                           # someone refreshed by hand
+        p = self.pattern(conn)
+        banks = self.by_bank(p)
+        self.assertEqual(banks["Wells Fargo"]["updates"], 7)
+        self.assertEqual((banks["Wells Fargo"]["usual"]["start_min"], banks["Wells Fargo"]["usual"]["end_min"]), (620, 622))
+        self.assertEqual((banks["Chase"]["usual"]["start_min"], banks["Chase"]["usual"]["end_min"]), (365, 365))
+        self.assertEqual(len(banks["Chase"]["others"]), 1)
+        self.assertEqual(banks["Wells Fargo"]["others"], [])
+        self.assertEqual(p["best_after_min"], 622 + simplefin.BEST_MARGIN_MIN)
+        self.assertIsNone(p["learning"])
+        conn.close()
+
+    def test_too_few_days_means_still_learning(self):
+        conn = self.conn()
+        for day in range(1, 4):
+            self.log(conn, "W|1", "Wells Fargo", day, 10, 20)
+        p = self.pattern(conn)
+        self.assertIsNone(p["connections"][0]["usual"])
+        self.assertIsNone(p["best_after_min"])
+        self.assertEqual(p["learning"], {"days_needed": simplefin.PATTERN_DAYS, "days_seen": 3})
+        conn.close()
+
+    def test_scattered_times_do_not_make_a_pattern(self):
+        conn = self.conn()
+        for day, hh in zip(range(1, 8), (1, 5, 9, 13, 17, 21, 3)):
+            self.log(conn, "W|1", "Wells Fargo", day, hh)
+        p = self.pattern(conn)
+        self.assertIsNone(p["connections"][0]["usual"])
+        self.assertIsNone(p["best_after_min"])
+        conn.close()
+
+    def test_a_window_can_wrap_past_midnight(self):
+        conn = self.conn()
+        for day in range(1, 7):
+            self.log(conn, "W|1", "Wells Fargo", day, 23, 50)
+            self.log(conn, "W|1", "Wells Fargo", day + 10, 0, 10)
+        usual = self.pattern(conn)["connections"][0]["usual"]
+        self.assertEqual((usual["start_min"], usual["end_min"], usual["count"]), (23 * 60 + 50, 10, 12))
+        conn.close()
+
+    def test_ignored_accounts_are_left_out(self):
+        conn = self.conn()
+        for day in range(1, 7):
+            self.log(conn, "W|1", "Wells Fargo", day, 10, 20)
+            self.log(conn, "R|1", "Robinhood", day, 9, 0)
+        p = self.pattern(conn, ignored_keys={"R|1"})
+        self.assertEqual([c["connection"] for c in p["connections"]], ["Wells Fargo"])
+        conn.close()
+
+    def test_banks_refreshed_together_at_an_odd_time_count_toward_no_usual_time(self):
+        conn = self.conn()
+        for day in range(1, 8):
+            self.log(conn, "C|1", "Chase", day, 10, 10)
+            self.log(conn, "W|1", "Wells Fargo", day, 15, 20)
+        self.log(conn, "C|1", "Chase", 9, 8, 53)           # close enough to Chase's usual time to stretch it...
+        self.log(conn, "W|1", "Wells Fargo", 9, 8, 55)     # ...but Wells at the same moment shows it was done by hand
+        p = self.pattern(conn)
+        banks = self.by_bank(p)
+        self.assertEqual((banks["Chase"]["usual"]["start_min"], banks["Chase"]["usual"]["end_min"]), (610, 610))
+        self.assertEqual(banks["Chase"]["days_seen"], 7)
+        self.assertEqual((len(banks["Chase"]["others"]), len(banks["Wells Fargo"]["others"])), (1, 1))   # still listed
+        conn.close()
+
+    def test_banks_that_normally_update_together_keep_their_usual_time(self):
+        conn = self.conn()
+        for day in range(1, 8):
+            self.log(conn, "C|1", "Chase", day, 10, 21)
+            self.log(conn, "W|1", "Wells Fargo", day, 10, 22)
+        banks = self.by_bank(self.pattern(conn))
+        self.assertEqual(banks["Chase"]["usual"]["count"], 7)
+        self.assertEqual(banks["Wells Fargo"]["usual"]["count"], 7)
+        conn.close()
+
+    def status_at(self, updated, usual, checked):
+        at = lambda d, h, m: datetime(2026, 12, d, h, m, tzinfo=timezone.utc)
+        return simplefin.update_status(at(*updated).isoformat(), usual, at(*checked), tz=timezone.utc)
+
+    def test_status_follows_the_banks_usual_time(self):
+        usual = {"start_min": 15 * 60 + 11, "end_min": 15 * 60 + 32}
+        last = (2, 15, 14)
+        self.assertEqual(self.status_at(last, usual, (3, 9, 0))["status"], "current")
+        self.assertEqual(self.status_at(last, usual, (3, 15, 11))["status"], "due")
+        self.assertEqual(self.status_at(last, usual, (3, 16, 32))["status"], "due")     # an hour of grace
+        late = self.status_at(last, usual, (3, 16, 33))
+        self.assertEqual(late["status"], "late")
+        self.assertTrue(late["due_by"].startswith("2026-12-03T15:32"))
+        # more than a day old, but not yet late: the usual time hasn't come round
+        self.assertEqual(self.status_at((2, 15, 11), usual, (3, 15, 20))["status"], "due")
+
+    def test_status_with_a_usual_time_across_midnight(self):
+        usual = {"start_min": 23 * 60 + 50, "end_min": 10}
+        s = self.status_at((2, 0, 5), usual, (3, 0, 30))
+        self.assertEqual(s["status"], "due")
+        self.assertTrue(s["due_from"].startswith("2026-12-02T23:50"))
+        self.assertTrue(s["due_by"].startswith("2026-12-03T00:10"))
+
+    def test_status_while_still_learning_is_late_after_a_day(self):
+        self.assertEqual(self.status_at((2, 10, 0), None, (3, 9, 0))["status"], "current")
+        self.assertEqual(self.status_at((2, 10, 0), None, (3, 11, 0))["status"], "late")
+        self.assertIsNone(simplefin.update_status(None, None, self.NOW)["status"])
+
+    def test_status_is_judged_at_the_last_download_not_now(self):
+        conn = self.conn()
+        downloaded = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
+        updated = int(datetime(2026, 11, 10, 10, 0, tzinfo=timezone.utc).timestamp())
+        simplefin.remember_accounts(conn, {"accounts": [{"id": "A1", "conn_id": "C1", "name": "Checking", "balance-date": updated}]},
+                                    now=downloaded)
+        row = simplefin.account_rows(conn, now=downloaded + timedelta(days=9))[0]
+        self.assertEqual((row["status"], row["stale"]), ("current", False))
+        conn.close()
+
+    def test_sync_logs_update_times_and_status_reports_them(self):
+        self.app.simplefin_opener = FakeBridge([account("A1"), account("A2")])
+        self.call(self.app.simplefin_connect, {"token": TOKEN})
+        self.assertEqual(self.call(self.app.simplefin_status, method="GET")["refresh"]["connections"], [])
+        self.call(self.app.simplefin_sync, {})
+        refresh = self.call(self.app.simplefin_status, method="GET")["refresh"]
+        self.assertEqual(refresh["days_needed"], simplefin.PATTERN_DAYS)
+        self.assertEqual([(c["connection"], c["updates"], c["days_seen"]) for c in refresh["connections"]], [("Chase Bank", 1, 1)])
+        status = self.call(self.app.simplefin_status, method="GET")
+        self.assertTrue(status["last_download"])
+        self.assertIn(status["accounts"][0]["status"], ("current", "late"))   # depends on the hour the test runs
+
+
 class DuplicateRuleTests(TempAppCase):
     def rec(self, txn_id, day, amount, raw, account="Chase 3855", source="b.csv"):
         return {"txn_id": txn_id, "date": day, "amount": amount, "raw_name": raw, "name": raw, "status": "new",

@@ -1226,6 +1226,9 @@ class App:
             "synced_through": store.get_setting(conn, simplefin.SYNCED_THROUGH_KEY) or None,
             "requests_today": simplefin.requests_today(conn), "daily_limit": simplefin.DAILY_LIMIT,
             "bridge_url": simplefin.BRIDGE_URL, "fetched_at": cache["fetched_at"] if cache else None,
+            "last_download": store.get_setting(conn, simplefin.LAST_DOWNLOAD_KEY) or None,
+            "refresh": simplefin.refresh_pattern(
+                conn, ignored_keys={k for k, v in simplefin.load_mapping(conn).items() if v.get("ignore")}),
             # A starting day moved earlier than the last download reached: Sync now brings those days in
             "reach_back": back.isoformat() if back and (not cache or cache["start"] > back) else None,
         }

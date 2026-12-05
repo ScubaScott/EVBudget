@@ -103,6 +103,30 @@ class MarkerTests(LedgerCase):
         self.assertEqual(by["Groceries"]["carry_in"], 100.0)
         self.assertEqual(by["Groceries"]["marker"], 400.0)  # 100 + 600 x (1 - 15/30)
 
+    def test_overdraft_carried_in_never_makes_target_negative(self):
+        self.start({"Groceries": -150, "Insurance: Motorcycle": -100}, go_live="2026-10-01")
+        self.budget("Groceries", 200)
+        self.budget("Insurance: Motorcycle", 500)
+        t = self.pay("2026-11-01", 3000)
+        self.confirm([{"envelope_id": self.eid("Groceries"), "amount": 150}], txn=t, as_of=D(2026, 11, 2))  # pays the overdraft back
+        _, by = self.states(D(2026, 11, 16))
+        g = by["Groceries"]
+        self.assertEqual((g["carry_in"], g["balance"]), (-150.0, 0.0))
+        self.assertEqual((g["capacity"], g["marker"], g["status"]), (200.0, 100.0, "behind"))   # the month's full budget
+        m = by["Insurance: Motorcycle"]                                                            # a bill envelope with no bills
+        self.assertEqual(m["carry_in"], -100.0)
+        self.assertEqual(m["capacity"], 500.0)
+        self.assertGreater(m["marker"], 0)
+
+    def test_leftover_is_added_only_where_the_target_comes_from_the_budget(self):
+        self.start({}, go_live="2026-11-01")
+        self.call(self.app.save_bill, {"envelope_id": self.eid("Insurance: Auto"), "name": "T", "amount": 1800, "freq": "monthly",
+                                       "interval": 6, "anchor_date": "2026-09-15", "next_due_date": "2027-03-15"})
+        _, by = self.states(D(2026, 11, 16))
+        self.assertTrue(by["Groceries"]["carry_added"])
+        self.assertTrue(by["Insurance: Motorcycle"]["carry_added"])   # a bill envelope with no bills
+        self.assertFalse(by["Insurance: Auto"]["carry_added"])        # its target is the bill
+
     def test_status_labels(self):
         self.start({"Gas": 10, "Shopping": -5}, go_live="2026-11-01")
         self.budget("Groceries", 600)

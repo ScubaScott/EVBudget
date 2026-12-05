@@ -168,7 +168,15 @@ function renderEnvSummary(s = envState, historical = false) {
     if (!warn.hidden) warn.textContent = 'Balances do not add up to opening money + income − spending. Please report this.';
 }
 
-// With no positive target (a carried-in deficit), any money in the envelope is more than it needs: a full bar.
+// What came over from last month, in plain words. Leftover money adds to this month's target (except where the
+// target comes from bills or a goal); an overdraft does not lower it, but the next fill pays it back first.
+function carryNote(e) {
+    if (!e.carry_in) return '';
+    if (e.carry_in < 0) return `Overspent last month by ${m$(-e.carry_in)}. Paying that back comes first, before this month's budget.`;
+    return `Left over from last month: ${m$(e.carry_in)}${e.carry_added ? ' (added to this month)' : ''}`;
+}
+
+// A budget of zero has no target to fill, so any money in the envelope is a full bar.
 function pctOf(value, cap) { return cap > 0 ? Math.max(0, value / cap) : (value > 0 ? 1 : 0); }
 
 function renderEnvChart(state = envState) {
@@ -191,7 +199,7 @@ function renderEnvChart(state = envState) {
             const tip = [
                 `${e.name}: ${m$(e.balance)} of ${m$(e.capacity)}`,
                 e.marker !== null ? `${e.marker_mode === 'pace_down' ? 'Target moves down as the month goes on. ' : 'Target builds up over time. '}Should have about ${m$(e.marker)} by now${e.gap > 0 ? ` (${m$(e.gap)} short)` : ' (on pace)'}` : 'No target marker for this envelope',
-                e.carry_in ? `Carried in: ${m$(e.carry_in)}` : '', e.next_due ? `Next bill due ${formatDisplayDate(e.next_due)}` : ''
+                carryNote(e), e.next_due ? `Next bill due ${formatDisplayDate(e.next_due)}` : ''
             ].filter(Boolean).join('\n');
             html += `<div class="env-row" onclick="openEnvDrawer(${e.id})" title="${escapeHtml(tip)}" tabindex="0" onkeydown="if (event.key==='Enter') openEnvDrawer(${e.id})">
                 <div class="env-label"><span class="env-name">${escapeHtml(e.name)}</span>
@@ -580,7 +588,7 @@ async function renderEnvDrawer() {
     const isGoal = e.kind === 'goal';
     document.getElementById('drawerSub').innerHTML = isGoal
         ? (e.goal ? `Goal &middot; saving up to ${m$(e.goal)}` : 'Goal &middot; open-ended')
-        : `${ENVELOPE_KIND_LABELS[e.kind]} &middot; budget ${m$(e.budget)} a month`;
+        : `${ENVELOPE_KIND_LABELS[e.kind]} &middot; budget ${m$(e.budget)} a month` + (e.carry_in ? ` &middot; ${escapeHtml(carryNote(e))}` : '');
     const chip = ['Status', `<span class="env-chip st-${e.status}">${STATUS_LABELS[e.status]}</span>`];
     const facts = isGoal
         ? [['Saved', m$(e.balance)], ['Goal', e.goal ? m$(e.goal) : '—'], ['To go', e.goal ? m$(e.to_go) : '—'], chip]

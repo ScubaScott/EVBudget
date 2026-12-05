@@ -31,7 +31,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -44,6 +44,7 @@ SYNCED_THROUGH_KEY = "simplefin_synced_through"
 CONNECTED_AT_KEY = "simplefin_connected_at"
 SEEN_KEY = "simplefin_seen_accounts"         # {account key: {"sf_name", "connection", "currency", "balance", "updated"}}
 BACKFILL_KEY = "simplefin_backfill_from"     # a starting day moved earlier: the next sync reaches back to it
+LAST_DOWNLOAD_KEY = "simplefin_last_download"  # UTC ISO: when a sync last brought news from SimpleFIN
 
 SOURCE_LABEL = "SimpleFIN"   # what a synced row shows where a file name would be
 ID_PREFIX = "SF-"
@@ -54,7 +55,7 @@ OVERLAP_DAYS = 5             # the Bridge suggests fetching a few days already s
 MAX_CHUNKS = 8               # one sync goes back at most this many requests (about a year)
 DAILY_LIMIT = 20             # the Bridge asks for 24 or fewer a day
 TIMEOUT = 60
-STALE_HOURS = 24             # the Bridge checks each bank about once a day; older than that, say so
+STALE_HOURS = 24             # the Bridge checks each bank about once a day: late, for a bank with no usual time yet
 
 CREDIT = "Credit / Debit"
 BANK = "Bank / Checking"
@@ -424,31 +425,196 @@ def load_seen(conn: Any) -> Dict[str, Dict[str, Any]]:
         return {}
 
 
-def remember_accounts(conn: Any, data: Dict[str, Any]) -> None:
+def remember_accounts(conn: Any, data: Dict[str, Any], now: Optional[datetime] = None) -> None:
     """Keep what a download said about each bank account, so its choices can be changed (and how current SimpleFIN
     is can be shown) before the next download. Accounts missing from this download keep what was known."""
     seen = load_seen(conn)
-    for info in account_info(data):
+    infos = account_info(data)
+    record_refreshes(conn, infos, seen)   # before `seen` is overwritten: it may hold a reading not logged yet
+    for info in infos:
         seen[info["key"]] = {k: info[k] for k in REMEMBERED}
     store.set_setting(conn, SEEN_KEY, json.dumps(seen))
+    store.set_setting(conn, LAST_DOWNLOAD_KEY, (now or datetime.now(timezone.utc)).isoformat(timespec="seconds"))
 
 
-def is_stale(updated: Optional[str], now: Optional[datetime] = None) -> bool:
-    """True when SimpleFIN last got news from the bank more than STALE_HOURS ago."""
-    if not updated:
-        return False
+# ---------------------------------------------------------------------------
+# When each bank updates at SimpleFIN
+# ---------------------------------------------------------------------------
+#
+# Every download says when SimpleFIN last heard from each bank (the balance date). Each new value is one real update, so
+# keeping them shows each bank's usual time. Banks are kept apart: nothing assumes two of them update together, and a
+# time far from a bank's usual one is listed on its own (it may be a refresh started by hand at the Bridge). When
+# several banks update within minutes of each other at a time unusual for one of them, that looks like a refresh by
+# hand, so it counts toward none of their usual times.
+
+REFRESH_LOG_KEY = "simplefin_refresh_log"   # {account key: {"connection": name, "times": [UTC ISO, ...]}}
+REFRESH_KEEP_DAYS = 120
+REFRESH_KEEP_MAX = 200
+PATTERN_DAYS = 5          # days a bank must have been seen before a usual time is claimed
+PATTERN_WINDOW_MIN = 120  # a usual time is a span this long (or shorter) that holds most of the updates
+PATTERN_SHARE = 0.6       # ... holding at least this share of them
+BEST_MARGIN_MIN = 15      # suggest syncing this long after the latest bank's usual time
+HAND_GAP_MIN = 5          # banks updating this close together may have been refreshed together by hand
+LATE_GRACE_MIN = 60       # an update is late once it is this far past the end of the bank's usual time
+NEXT_AFTER_HOURS = 12     # the next expected update is the first usual time starting this long after the last one
+
+
+def _utc(iso: Any) -> Optional[datetime]:
     try:
-        when = datetime.fromisoformat(updated)
+        when = datetime.fromisoformat(str(iso))
     except ValueError:
-        return False
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=timezone.utc)
-    return (now or datetime.now(timezone.utc)) - when > timedelta(hours=STALE_HOURS)
+        return None
+    return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
 
 
-def account_rows(conn: Any, data: Optional[Dict[str, Any]] = None, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+def load_refresh_log(conn: Any) -> Dict[str, Dict[str, Any]]:
+    try:
+        data = json.loads(store.get_setting(conn, REFRESH_LOG_KEY) or "{}")
+        return data if isinstance(data, dict) else {}
+    except ValueError:
+        return {}
+
+
+def record_refreshes(conn: Any, infos: List[Dict[str, Any]], seen: Dict[str, Dict[str, Any]], now: Optional[datetime] = None) -> None:
+    """Add each account's update time from this download to the log (distinct times only). An account logged for the
+    first time also gets the time already remembered for it, so that reading isn't lost."""
+    log = load_refresh_log(conn)
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=REFRESH_KEEP_DAYS)
+    for info in infos:
+        key = info["key"]
+        entry = log.get(key)
+        first = not isinstance(entry, dict)
+        if first:
+            entry = {"connection": "", "times": []}
+        entry["connection"] = info.get("connection") or entry.get("connection") or ""
+        found = {w for w in (_utc(t) for t in entry.get("times") or []) if w}
+        if first:
+            found.add(_utc((seen.get(key) or {}).get("updated")))
+        found.add(_utc(info.get("updated")))
+        kept = sorted(w for w in found if w and w >= cutoff)[-REFRESH_KEEP_MAX:]
+        entry["times"] = [w.isoformat() for w in kept]
+        log[key] = entry
+    store.set_setting(conn, REFRESH_LOG_KEY, json.dumps(log))
+
+
+def _usual_window(minutes: List[int]) -> Optional[Tuple[int, int, List[int]]]:
+    """The span (at most PATTERN_WINDOW_MIN long, wrapping past midnight) holding the most of `minutes` (minutes after
+    midnight): (start, end, indexes inside)."""
+    best: Optional[Tuple[int, int, int, List[int]]] = None
+    for i, start in enumerate(minutes):
+        inside = [(j, (m - start) % 1440) for j, m in enumerate(minutes) if (m - start) % 1440 <= PATTERN_WINDOW_MIN]
+        span = max(d for _, d in inside)
+        if best is None or (len(inside), -span) > (len(best[3]), -best[2]):
+            best = (start, (start + span) % 1440, span, [j for j, _ in inside])
+    return (best[0], best[1], best[3]) if best else None
+
+
+def _in_window(minute: int, start: int, end: int) -> bool:
+    return (minute - start) % 1440 <= (end - start) % 1440
+
+
+def _pattern_for(times: List[datetime], tz: Any) -> Optional[Dict[str, int]]:
+    """One bank's usual time from its update times, or None when there are too few days or they vary too much."""
+    local = [w.astimezone(tz) for w in times]
+    if len({w.date() for w in local}) < PATTERN_DAYS:
+        return None
+    found = _usual_window([w.hour * 60 + w.minute for w in local])
+    if not found or len(found[2]) / len(times) < PATTERN_SHARE:
+        return None
+    return {"start_min": found[0], "end_min": found[1], "count": len(found[2])}
+
+
+def _hand_refreshes(groups: Dict[str, List[datetime]], tz: Any) -> set:
+    """Update times that look like a refresh by hand: two or more banks within HAND_GAP_MIN of each other, at a time
+    outside the usual one of at least one of them. Returns {(bank, time)}."""
+    usual = {name: _pattern_for(times, tz) for name, times in groups.items()}
+    clusters: List[List[Tuple[datetime, str]]] = []
+    for when, name in sorted((w, n) for n, times in groups.items() for w in times):
+        if clusters and when - clusters[-1][-1][0] <= timedelta(minutes=HAND_GAP_MIN):
+            clusters[-1].append((when, name))
+        else:
+            clusters.append([(when, name)])
+
+    def unusual(when: datetime, name: str) -> bool:
+        u = usual[name]
+        local = when.astimezone(tz)
+        return bool(u) and not _in_window(local.hour * 60 + local.minute, u["start_min"], u["end_min"])
+
+    out: set = set()
+    for cluster in clusters:
+        if len({n for _, n in cluster}) > 1 and any(unusual(w, n) for w, n in cluster):
+            out.update((n, w) for w, n in cluster)
+    return out
+
+
+def refresh_pattern(conn: Any, ignored_keys: Any = (), tz: Any = None) -> Dict[str, Any]:
+    """Per institution: when SimpleFIN usually hears from it (in this computer's time, or `tz`), the times that don't
+    fit, and the best time to sync."""
+    found: Dict[str, set] = {}
+    for key, entry in load_refresh_log(conn).items():
+        if key in ignored_keys or not isinstance(entry, dict):
+            continue
+        name = entry.get("connection") or "Bank"
+        for t in entry.get("times") or []:
+            when = _utc(t)
+            if when:
+                found.setdefault(name, set()).add(when.replace(second=0, microsecond=0))   # one update across accounts
+    groups = {name: sorted(times) for name, times in found.items()}
+    by_hand = _hand_refreshes(groups, tz)
+    out: List[Dict[str, Any]] = []
+    for name in sorted(groups, key=str.lower):
+        times = groups[name]
+        own = [w for w in times if (name, w) not in by_hand]
+        usual = _pattern_for(own, tz)
+        others = []
+        if usual:
+            for w in times:
+                local = w.astimezone(tz)
+                if not _in_window(local.hour * 60 + local.minute, usual["start_min"], usual["end_min"]):
+                    others.append(w.isoformat())
+        out.append({"connection": name, "days_seen": len({w.astimezone(tz).date() for w in own}), "updates": len(times),
+                    "usual": usual, "others": others, "last": times[-1].isoformat()})
+    best = None
+    if out and all(c["usual"] for c in out) and all(c["usual"]["start_min"] <= c["usual"]["end_min"] for c in out):
+        latest = max(c["usual"]["end_min"] for c in out) + BEST_MARGIN_MIN
+        best = latest if latest < 1440 else None
+    learning = None if best is not None or not out or all(c["usual"] for c in out) else {
+        "days_needed": PATTERN_DAYS, "days_seen": min(c["days_seen"] for c in out)}
+    return {"connections": out, "best_after_min": best, "learning": learning, "days_needed": PATTERN_DAYS}
+
+
+def _clock_on(day: date, minutes: int, tz: Any) -> datetime:
+    """`minutes` after midnight on `day`, in this computer's time (or `tz`)."""
+    wall = datetime.combine(day, time()) + timedelta(minutes=minutes)
+    return wall.replace(tzinfo=tz) if tz else wall.astimezone()
+
+
+def update_status(updated: Optional[str], usual: Optional[Dict[str, int]], checked: datetime, tz: Any = None) -> Dict[str, Any]:
+    """How a bank stood at `checked` (the last download): "current" (its next usual time hadn't come), "due" (within
+    that time, or LATE_GRACE_MIN past it) or "late". `due_from` and `due_by` are that next usual time. A bank with no
+    usual time yet is late after STALE_HOURS."""
+    out: Dict[str, Any] = {"status": None, "due_from": None, "due_by": None}
+    when = _utc(updated) if updated else None
+    if not when:
+        return out
+    if not usual:
+        out["status"] = "late" if checked - when > timedelta(hours=STALE_HOURS) else "current"
+        return out
+    earliest = when + timedelta(hours=NEXT_AFTER_HOURS)
+    day = when.astimezone(tz).date()
+    start = _clock_on(day, usual["start_min"], tz)
+    while start <= earliest:
+        day += timedelta(days=1)
+        start = _clock_on(day, usual["start_min"], tz)
+    end = start + timedelta(minutes=(usual["end_min"] - usual["start_min"]) % 1440)
+    status = "current" if checked < start else "due" if checked <= end + timedelta(minutes=LATE_GRACE_MIN) else "late"
+    return {"status": status, "due_from": start.isoformat(), "due_by": end.isoformat()}
+
+
+def account_rows(conn: Any, data: Optional[Dict[str, Any]] = None, now: Optional[datetime] = None, tz: Any = None) -> List[Dict[str, Any]]:
     """The SimpleFIN accounts with what EVBudget will do with each (saved or suggested): from a download, or, with no
-    download, from the accounts remembered from the last one (then the transaction counts are None)."""
+    download, from the accounts remembered from the last one (then the transaction counts are None). Each says how
+    current SimpleFIN was with it at the last download (see update_status); `stale` means late."""
     mapping = with_current_types(conn, load_mapping(conn))
     if data is not None:
         infos = account_info(data)
@@ -463,6 +629,9 @@ def account_rows(conn: Any, data: Optional[Dict[str, Any]] = None, now: Optional
             infos.append(dict(info, key=key, posted=None, pending=None, first_date=None, last_date=None))
     known = cards.known_names(conn)
     latest = latest_saved_dates(conn)
+    pattern = refresh_pattern(conn, ignored_keys={k for k, v in mapping.items() if v.get("ignore")}, tz=tz)
+    usual = {c["connection"]: c["usual"] for c in pattern["connections"]}
+    checked = _utc(store.get_setting(conn, LAST_DOWNLOAD_KEY)) or now or datetime.now(timezone.utc)
     out = []
     for info in infos:
         saved = mapping.get(info["key"])
@@ -477,9 +646,10 @@ def account_rows(conn: Any, data: Optional[Dict[str, Any]] = None, now: Optional
             types = {k.lower(): t for k, t in conn.execute("SELECT name, account_type FROM accounts")}
             choice = {"name": name, "account_type": types.get(name.lower()) if name else None,
                       "ignore": False, "start_date": start, "mapped": False}
+        state = update_status(None if choice.get("ignore") else info["updated"], usual.get(info["connection"] or "Bank"), checked, tz)
         out.append(dict(
             info, balance_date=(info["updated"] or "")[:10] or None,
-            stale=not choice.get("ignore") and is_stale(info["updated"], now),
+            stale=state["status"] == "late", **state,
             saved_through=latest.get((choice.get("name") or "").lower()),
             **choice,
         ))

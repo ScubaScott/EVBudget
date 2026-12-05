@@ -2,6 +2,7 @@
 
 One line per version, newest first. The longer, plain-language notes people see in the app live in `evbudget/releases.json`.
 
+- **4.2** (2026-12-05): Bank sync shows one table of accounts with when each bank last updated, usually updates and whether it is late, plus the best time to sync; an envelope overspent last month no longer gets a negative target.
 - **4.1** (2026-11-14): Making a rule is one step (Preview & save), the rule list sorts by column heading, and the Spending and Income time buttons run oldest to newest.
 - **4.0** (2026-11-05): Bank sync through SimpleFIN, imports always go to a listed account, duplicate spotting across synced and file rows, and a friendlier make-a-rule box on the import screen.
 - **3.7** (2026-11-02): Bills match payments by words (renamed payees no longer suggested again), price changes still link, link past payments from the bill form, review list for bills with too-specific bank text, and a prompt when a fixed bill's payment changes amount.
