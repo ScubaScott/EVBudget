@@ -140,6 +140,31 @@ class MarkerTests(LedgerCase):
         _, by = self.states(D(2026, 11, 16))
         self.assertIn(by["Insurance: Motorcycle"]["status"], ("on_track", "funded"))
 
+    def test_status_bands_ten_percent_either_side_of_the_target_and_past_full(self):
+        self.start({}, go_live="2026-11-01")
+        self.budget("Groceries", 600)   # day 16 of 30: should have 300, full at 600
+        _, by = self.states(D(2026, 11, 16))
+        self.assertEqual(by["Groceries"]["bands"], {"behind_below": 270.0, "ahead_at": 330.0, "funded_at": 600.0, "over_at": 660.0})
+        have = 0.0
+        for amount, status in ((269.99, "behind"), (270, "on_track"), (329.99, "on_track"), (330, "ahead"),
+                               (599.99, "ahead"), (600, "funded"), (659.99, "funded"), (660, "over_funded")):
+            self.add_txn(date="2026-11-03", amount=round(amount - have, 2), envelope="Groceries", txn_kind="refund")
+            have = amount
+            _, by = self.states(D(2026, 11, 16))
+            self.assertEqual((amount, by["Groceries"]["status"]), (amount, status))
+
+    def test_no_budget_means_funded_never_over_funded_and_goals_keep_their_own_words(self):
+        self.start({}, go_live="2026-11-01")
+        self.budget("Insurance: Motorcycle", 0)
+        self.add_txn(date="2026-11-03", amount=50, envelope="Insurance: Motorcycle", txn_kind="refund")
+        _, by = self.states(D(2026, 11, 16))
+        self.assertEqual(by["Insurance: Motorcycle"]["status"], "funded")
+        self.assertIsNone(by["Insurance: Motorcycle"]["bands"]["over_at"])
+        self.call(self.app.save_envelope_settings, {"id": self.eid("Gas"), "kind": "goal", "goal": 100})
+        self.add_txn(date="2026-11-03", amount=150, envelope="Gas", txn_kind="refund")   # 150% of the goal
+        _, by = self.states(D(2026, 11, 16))
+        self.assertEqual((by["Gas"]["status"], by["Gas"]["bands"]), ("reached", None))
+
     def test_semi_annual_bill_marker_climbs_toward_the_due_date(self):
         self.start({}, go_live="2026-09-15")
         self.call(self.app.save_bill, {"envelope_id": self.eid("Insurance: Auto"), "name": "T", "amount": 1800, "freq": "monthly",
@@ -289,6 +314,23 @@ class FillTests(LedgerCase):
         self.assertGreater(got[self.eid("Insurance: Auto")], 0)
         small = self.call(self.app.allocation_suggest, {"amount": 25}, query={"as_of": "2026-11-16"})["lines"]
         self.assertEqual(small, [{"envelope_id": self.eid("Shopping"), "amount": 25.0}])  # runs out in priority order
+
+    def test_suggest_while_editing_a_fill_ignores_the_split_being_replaced(self):
+        self.start({}, go_live="2026-11-01")
+        self.budget("Groceries", 600)
+        t = self.pay("2026-11-02", 1000)
+        first = self.confirm([{"envelope_id": self.eid("Groceries"), "amount": 300}], txn=t, as_of=D(2026, 11, 16))
+        groceries = self.eid("Groceries")
+        q = {"as_of": "2026-11-16"}
+        # Groceries already holds the old $300, which is as much as it should have by day 16, so it looks full
+        stale = self.call(self.app.allocation_suggest, {"amount": 100}, query=q)["lines"]
+        self.assertEqual([l for l in stale if l["envelope_id"] == groceries], [])
+        # Without the old split it needs the whole $300 again, exactly what a fresh deposit would be offered
+        edit = self.call(self.app.allocation_suggest, {"amount": 100, "replace_allocation_id": first["allocation_id"]}, query=q)["lines"]
+        self.assertEqual(edit, [{"envelope_id": groceries, "amount": 100.0}])
+        self.assertEqual(
+            self.call(self.app.allocation_suggest, {"amount": 100000, "replace_allocation_id": first["allocation_id"]}, query=q)["lines"][0],
+            {"envelope_id": groceries, "amount": 300.0})
 
 
 class GuardTests(LedgerCase):

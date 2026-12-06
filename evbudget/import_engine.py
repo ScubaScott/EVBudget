@@ -10,14 +10,11 @@ import difflib
 import json
 import os
 import re
-import urllib.parse
-import urllib.request
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import billmatch, cards, paths, pdf_statements, rules, store
 from .textutil import (
-    clean_vendor_for_lookup,
     display_name,
     generate_deterministic_txn_id,
     parse_currency_amount,
@@ -548,8 +545,9 @@ def preview_rows(
             check_num=r["check_num"], account_type=r["account_type"], source_file=r["source_file"],
             account_name=r["account_name"], is_included=bool(res["is_included"]), status="deleted" if was_deleted else "new", edited=False,
         )
-        if r.get("other_texts"):
-            rec["other_texts"] = r["other_texts"]       # bank sync's tidier wording, for the duplicate check and the grid
+        for extra in ("other_texts", "mcc"):            # bank sync only: its tidier wording (duplicate check, merchant lookup)
+            if r.get(extra):                            # and the card network's code for the kind of business
+                rec[extra] = r[extra]
         records.append(rec)
 
     shown = set()
@@ -738,37 +736,3 @@ def commit_import(
         "skipped_deleted": skipped_deleted, "bills_matched": bills_matched, "inserted_ids": inserted_ids,
         "needs_review": review, "batch_id": batch_id, "total_in_store": total, "linked": linked,
     }
-
-
-# ---------------------------------------------------------------------------
-# Online merchant lookup (on demand, from the review grid)
-# ---------------------------------------------------------------------------
-
-
-def lookup_vendor_online(vendor_query: str) -> Dict[str, Any]:
-    cleaned = clean_vendor_for_lookup(vendor_query)
-    url = (
-        "https://api.duckduckgo.com/?q=" + urllib.parse.quote(f"{cleaned} business category")
-        + "&format=json&no_html=1&skip_disambig=1"
-    )
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "EVBudget/3.0"})
-        with urllib.request.urlopen(req, timeout=4) as response:
-            data = json.loads(response.read().decode("utf-8"))
-        abstract = data.get("AbstractText", "")
-        text = f"{data.get('Heading', '')} {abstract}".lower()
-        snippet = abstract[:100]
-        checks = [
-            (["restaurant", "food", "cafe", "grill", "bakery", "bar", "pizza", "dining"], "Restaurant", "High"),
-            (["gas station", "fuel", "petroleum", "convenience store"], "Gas", "High"),
-            (["supermarket", "grocery", "produce", "meat market"], "Groceries", "High"),
-            (["software", "streaming", "subscription", "cloud", "telecom"], "Subscriptions", "Medium"),
-            (["utility", "electric", "power", "water", "waste", "sanitation"], "Bills: Every Month", "High"),
-            (["clinic", "dental", "ortho", "medical", "hospital", "doctor"], "Bills: One Time", "Medium"),
-        ]
-        for words, envelope, confidence in checks:
-            if any(w in text for w in words):
-                return {"envelope": envelope, "confidence": confidence, "snippet": snippet}
-        return {"envelope": "Shopping", "confidence": "Low", "snippet": snippet or "No conclusive category found"}
-    except Exception:
-        return {"envelope": "Shopping", "confidence": "None", "snippet": "Lookup timed out or unavailable"}

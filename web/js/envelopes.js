@@ -8,9 +8,48 @@ let drawerEnvId = null;
 
 const GROUPS = [['spending', 'Spending'], ['bill', 'Bills'], ['goal', 'Goals']];
 const STATUS_LABELS = {
-    on_track: 'On track', behind: 'Behind', overdrawn: 'Overdrawn', funded: 'Funded',
+    overdrawn: 'Overdrawn', behind: 'Behind', on_track: 'On track', ahead: 'Ahead', funded: 'Funded', over_funded: 'Over funded',
     saving: 'Saving', reached: 'Goal reached!', open: 'No goal set'
 };
+
+// An envelope's status for a given balance. The server sends each envelope's cut-off amounts (bands, worked out in
+// ledger.py) and this only compares against them, in the same order as ledger.status_from_bands, so the Envelopes tab
+// and the fill window can never disagree. Compared in whole cents.
+function statusFor(e, balance) {
+    const c = Math.round((balance || 0) * 100);
+    if (e.kind === 'goal') {
+        if (c < 0) return 'overdrawn';
+        if (!e.goal) return 'open';
+        return c >= Math.round(e.goal * 100) ? 'reached' : 'saving';
+    }
+    const b = e.bands || {};
+    const cut = (k) => (b[k] === null || b[k] === undefined ? null : Math.round(b[k] * 100));
+    if (c < 0) return 'overdrawn';
+    if (cut('over_at') !== null && c >= cut('over_at')) return 'over_funded';
+    if (c > 0 && c >= (cut('funded_at') || 0)) return 'funded';
+    if (cut('ahead_at') !== null && c > 0 && c >= cut('ahead_at')) return 'ahead';
+    if (cut('behind_below') !== null && c < cut('behind_below')) return 'behind';
+    return 'on_track';
+}
+
+// Hover text for a status chip: what it means, with the dollar cut-offs for this envelope
+function statusHelp(e, status) {
+    const b = e.bands || {};
+    const should = typeof e.marker === 'number' ? ` (should have ${m$(e.marker)} by now)` : '';
+    switch (status) {
+        case 'overdrawn': return 'Overdrawn: below $0.00. Move money in to cover it.';
+        case 'behind': return `Behind: under ${m$(b.behind_below)}${should}.`;
+        case 'on_track':
+            if (b.behind_below === null || b.behind_below === undefined) return 'On track.';
+            if (!b.ahead_at) return 'On track: nothing is needed here yet.';
+            return `On track: between ${m$(b.behind_below)} and ${m$(b.ahead_at)}${should}.`;
+        case 'ahead': return `Ahead: ${m$(b.ahead_at)} or more${should}, but not yet full at ${m$(b.funded_at)}.`;
+        case 'funded': return b.over_at === null || b.over_at === undefined ? 'Funded: there is money here and no budget to fill.'
+            : `Funded: full at ${m$(b.funded_at)} or more.`;
+        case 'over_funded': return `Over funded: ${m$(b.over_at)} or more, well past full at ${m$(b.funded_at)}. Some of it could go to another envelope.`;
+        default: return '';
+    }
+}
 
 // Written across a goal's bar once it's reached. Each envelope keeps the same line (picked by its id),
 // so it doesn't change on every reload or while the time slider moves.
@@ -160,7 +199,7 @@ function renderEnvSummary(s = envState, historical = false) {
             (s.over_allocated ? 'Over-allocated: more has been assigned than you have' : 'Income not yet put in an envelope') + (historical ? '' : ' &bull; click to fill'),
             historical ? '' : 'role="button" tabindex="0" style="cursor:pointer" onclick="openUnallocModal()" onkeydown="if (event.key === \'Enter\') openUnallocModal()"') +
         card(s.total_in_envelopes < 0 ? 'spend' : 'income', 'In envelopes', m$(s.total_in_envelopes), 'Across all active envelopes') +
-        (historical ? '' : card('count', 'To fill', String(s.queue_count), 'Deposits waiting to be split')) +
+        (historical ? '' : card('count', 'To allocate', String(s.queue_count), 'Deposits waiting to be split')) +
         card(s.overdrawn_count ? 'spend' : 'count', 'Overdrawn', String(s.overdrawn_count), 'Envelopes below zero') +
         (historical ? '' : card('count', 'Bills due soon', String(s.bills_due_soon), 'Due in the next 7 days or overdue'));
     const warn = document.getElementById('envInvariant');
@@ -193,7 +232,7 @@ function renderEnvChart(state = envState) {
             if (e.kind === 'goal') { html += goalRow(e, neg, pos); return; }
             const frac = pctOf(e.balance, e.capacity);
             const fillW = Math.min(1, frac) * pos;
-            const over = frac > 1.0001 || (e.capacity <= 0 && e.balance > 0);
+            const over = e.status === 'over_funded';
             const negW = e.balance < 0 ? Math.min(1, Math.abs(e.balance) / Math.max(e.capacity, Math.abs(e.balance), 1)) * neg : 0;
             const markerLeft = e.marker !== null && e.capacity > 0 ? neg + Math.min(1, Math.max(0, e.marker / e.capacity)) * pos : null;
             const tip = [
@@ -210,7 +249,7 @@ function renderEnvChart(state = envState) {
                     ${fillW ? `<div class="env-fill st-${e.status}${over ? ' env-over' : ''}" style="left:${neg}%; width:${fillW}%"></div>` : ''}
                     ${markerLeft !== null ? `<div class="env-marker" style="left:${markerLeft}%"><span class="env-arrow ${e.marker_mode === 'pace_down' ? 'env-arrow-left' : 'env-arrow-right'}">${e.marker_mode === 'pace_down' ? '&#9664;' : '&#9654;'}</span></div>` : ''}
                 </div>
-                <div class="env-status"><span class="env-chip st-${e.status}">${STATUS_LABELS[e.status]}</span>${e.overdue ? ' <span class="kind-badge kind-review">Bill overdue</span>' : (e.next_due ? `<span class="env-due">due ${formatDisplayDate(e.next_due).slice(0, 5)}</span>` : '')}</div>
+                <div class="env-status"><span class="env-chip st-${e.status}" title="${escapeHtml(statusHelp(e, e.status))}">${STATUS_LABELS[e.status]}</span>${e.overdue ? ' <span class="kind-badge kind-review">Bill overdue</span>' : (e.next_due ? `<span class="env-due">due ${formatDisplayDate(e.next_due).slice(0, 5)}</span>` : '')}</div>
             </div>`;
         });
     });
@@ -296,7 +335,7 @@ function renderEnvQueue() {
 // A deposit's amount, plus how much of it is still unassigned when only part has been split
 function queueAmountMarkup(q) {
     return formatSigned(q.amount) + (q.partial
-        ? `<div class="import-file-sub"><span class="kind-badge kind-review">Partially funded</span> ${m$(q.remaining)} left of ${m$(q.amount)}</div>` : '');
+        ? `<div class="import-file-sub"><span class="kind-badge kind-review">Partially allocated</span> ${m$(q.remaining)} left of ${m$(q.amount)}</div>` : '');
 }
 
 function renderEnvUpcoming() {
@@ -407,27 +446,77 @@ function renderAllocModal() {
     document.getElementById('btnAllocVoid').hidden = !c.existing;
     document.getElementById('btnAllocTemplate').hidden = !(c.templateLines && c.templateLines.length);
 
+    // When an existing split is being edited, its money is already in each balance, so the first column shows
+    // what the envelope held without it. Then "before + Add = After fill" holds on every row.
+    const head = document.getElementById('allocHasNowHead');
+    head.textContent = c.existing ? 'Before fill' : 'Has now';
+    head.title = c.existing ? "Balance without this deposit's current split" : '';
+
     const used = new Set(c.lines.map(l => l.envelope_id));
     const active = c.envs.filter(e => e.active);
     document.getElementById('allocBody').innerHTML = c.lines.length === 0
         ? '<tr><td colspan="6" class="import-more">No lines yet. Use Suggest or add an envelope.</td></tr>'
         : c.lines.map((l, i) => {
             const e = c.envs.find(x => x.id === l.envelope_id) || {};
-            const gap = e.gap;
-            // Goals have no "should have by now"; show the goal amount and what's left to save instead
+            // Goals have no "should have by now"; show the goal amount instead
             const target = e.kind === 'goal' ? (e.goal ? m$(e.goal) + ' goal' : '—')
                 : (e.marker === null || e.marker === undefined ? '—' : m$(e.marker));
-            const short = e.kind === 'goal' ? (!e.goal ? '—' : (e.to_go > 0 ? m$(e.to_go) + ' to go' : 'reached 🎉'))
-                : (gap === null || gap === undefined ? '—' : (gap > 0 ? m$(gap) + ' short' : 'on pace'));
             return `<tr>
                 <td><select class="select-input import-mini" onchange="allocSetEnv(${i}, parseInt(this.value, 10))">${active.filter(x => x.id === l.envelope_id || !used.has(x.id)).map(x => `<option value="${x.id}" ${x.id === l.envelope_id ? 'selected' : ''}>${escapeHtml(x.name)}</option>`).join('')}</select></td>
-                <td style="text-align:right;">${m$(e.balance)}</td>
+                <td style="text-align:right;">${m$(allocBefore(e))}</td>
                 <td style="text-align:right;">${target}</td>
-                <td style="text-align:right;" class="${e.kind !== 'goal' && gap > 0 ? 'tpl-short' : ''}">${short}</td>
-                <td><input type="number" step="0.01" min="0" class="input-number import-mini" value="${l.amount}" oninput="allocSetAmount(${i}, this.value)"></td>
+                <td><div class="alloc-add"><input type="number" step="0.01" min="0" class="input-number import-mini" id="allocAmt${i}" value="${l.amount}" oninput="allocSetAmount(${i}, this.value)">
+                    <button type="button" class="alloc-rest" onclick="allocAddRest(${i})" aria-label="Add what is left in Unallocated">+</button></div></td>
+                <td style="text-align:right;"><div id="allocAfter${i}" style="font-weight:600;"></div><div id="allocNote${i}"></div></td>
                 <td><button type="button" class="btn-env-icon delete" onclick="allocRemove(${i})" title="Remove">&times;</button></td></tr>`;
         }).join('');
+    c.lines.forEach((l, i) => updateAllocRow(i));
     document.getElementById('btnAllocAdd').disabled = active.every(x => used.has(x.id));
+    updateAllocTotals();
+}
+
+// What an envelope holds before this fill (see renderAllocModal for why an edited split is taken back out)
+function allocBefore(e) {
+    const old = allocCtx.existing
+        ? allocCtx.existing.lines.filter(l => l.envelope_id === e.id).reduce((s, l) => s + (parseFloat(l.amount) || 0), 0) : 0;
+    return Math.round(((e.balance || 0) - old) * 100) / 100;
+}
+
+// The small amount after the status chip under "After fill", where a number helps
+function allocAfterDetail(e, status, after) {
+    const r = (v) => Math.round(v * 100) / 100;
+    if (e.kind === 'goal') {
+        if (!e.goal) return '';
+        return after < e.goal ? m$(r(e.goal - after)) + ' to go' : (after > e.goal ? '+' + m$(r(after - e.goal)) + ' over' : '');
+    }
+    if (status === 'behind' && typeof e.marker === 'number') return m$(r(e.marker - after)) + ' short';
+    if (status === 'over_funded') return m$(r(after - e.capacity)) + ' over full';
+    return '';
+}
+
+// Refreshes one row's After fill cells in place, so typing in the Add box keeps its cursor.
+// The chip is worked out exactly as the Envelopes tab does it (statusFor), so the two always agree.
+function updateAllocRow(i) {
+    const l = allocCtx.lines[i];
+    const e = allocCtx.envs.find(x => x.id === l.envelope_id) || {};
+    const after = Math.round((allocBefore(e) + (parseFloat(l.amount) || 0)) * 100) / 100;
+    const st = statusFor(e, after);
+    const detail = allocAfterDetail(e, st, after);
+    document.getElementById('allocAfter' + i).textContent = m$(after);
+    const note = document.getElementById('allocNote' + i);
+    note.className = 'import-file-sub alloc-after-note';
+    note.innerHTML = `<span class="env-chip st-${st}" title="${escapeHtml(statusHelp(e, st))}">${STATUS_LABELS[st]}</span>` +
+        (detail ? ` <span class="${st === 'behind' || st === 'overdrawn' ? 'tpl-short' : ''}">${detail}</span>` : '');
+}
+
+// The + button: put everything still in Unallocated into this envelope (on top of what's already in its Add box)
+function allocAddRest(i) {
+    const leftCents = Math.round((allocAvailable() - allocTotal()) * 100);
+    if (leftCents <= 0) return;
+    const l = allocCtx.lines[i];
+    l.amount = (Math.round((parseFloat(l.amount) || 0) * 100) + leftCents) / 100;
+    document.getElementById('allocAmt' + i).value = l.amount;
+    updateAllocRow(i);
     updateAllocTotals();
 }
 
@@ -439,9 +528,14 @@ function updateAllocTotals() {
         (left >= 0 ? `<span class="tpl-ok">${m$(left)} stays in Unallocated</span>` : `<span class="tpl-short">${m$(-left)} more than this deposit</span>`);
     document.getElementById('allocWarning').textContent = left < 0
         ? (allocCtx.mode === 'txn' ? 'This takes the extra from Unallocated. It will only save if Unallocated can cover it.' : 'More than Unallocated holds. It will not save.') : '';
+    // The + buttons only show while there is money left; their hover text names the amount
+    document.querySelectorAll('.alloc-rest').forEach(b => {
+        b.style.visibility = left > 0.004 ? 'visible' : 'hidden';
+        b.title = `Put the ${m$(left)} still unallocated into this envelope`;
+    });
 }
 
-function allocSetAmount(i, v) { allocCtx.lines[i].amount = v === '' ? 0 : parseFloat(v); updateAllocTotals(); }
+function allocSetAmount(i, v) { allocCtx.lines[i].amount = v === '' ? 0 : parseFloat(v); updateAllocRow(i); updateAllocTotals(); }
 function allocSetEnv(i, id) { allocCtx.lines[i].envelope_id = id; renderAllocModal(); }
 function allocRemove(i) { allocCtx.lines.splice(i, 1); renderAllocModal(); }
 
@@ -467,7 +561,7 @@ function allocBalance() {
     const cents = lines.map(l => Math.round((parseFloat(l.amount) || 0) * 100));
     const shortfall = lines.map(l => {
         const e = allocCtx.envs.find(x => x.id === l.envelope_id);
-        return e && typeof e.gap === 'number' ? e.gap : -Infinity;
+        return e && typeof e.marker === 'number' ? e.marker - allocBefore(e) : -Infinity;
     });
     const neediest = lines.map((l, i) => i).sort((a, b) => shortfall[b] - shortfall[a]);
     let diff = Math.round(allocAvailable() * 100) - cents.reduce((s, c) => s + c, 0);
@@ -497,7 +591,10 @@ function allocBalance() {
 
 async function allocSuggest() {
     try {
-        const r = await apiPost('/api/allocations/suggest', { amount: Math.max(0, allocAvailable()) });
+        const r = await apiPost('/api/allocations/suggest', {
+            amount: Math.max(0, allocAvailable()),
+            replace_allocation_id: allocCtx.existing ? allocCtx.existing.id : undefined   // that split is being replaced
+        });
         allocCtx.lines = r.lines;
         renderAllocModal();
         if (!r.lines.length) showToast('Nothing needs money right now.');
@@ -589,7 +686,7 @@ async function renderEnvDrawer() {
     document.getElementById('drawerSub').innerHTML = isGoal
         ? (e.goal ? `Goal &middot; saving up to ${m$(e.goal)}` : 'Goal &middot; open-ended')
         : `${ENVELOPE_KIND_LABELS[e.kind]} &middot; budget ${m$(e.budget)} a month` + (e.carry_in ? ` &middot; ${escapeHtml(carryNote(e))}` : '');
-    const chip = ['Status', `<span class="env-chip st-${e.status}">${STATUS_LABELS[e.status]}</span>`];
+    const chip = ['Status', `<span class="env-chip st-${e.status}" title="${escapeHtml(statusHelp(e, e.status))}">${STATUS_LABELS[e.status]}</span>`];
     const facts = isGoal
         ? [['Saved', m$(e.balance)], ['Goal', e.goal ? m$(e.goal) : '—'], ['To go', e.goal ? m$(e.to_go) : '—'], chip]
         : [['Balance', m$(e.balance)], ['Target', e.marker === null ? '—' : m$(e.marker)], ['Full at', m$(e.capacity)], chip];

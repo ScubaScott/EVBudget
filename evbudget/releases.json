@@ -1,5 +1,60 @@
 [
   {
+    "version": "4.3",
+    "date": "2026-12-06",
+    "title": "A clearer “Who is this?” lookup, and envelope labels that agree everywhere",
+    "notes": [
+      {
+        "type": "new",
+        "text": "The magnifying glass on a new transaction (Import review list) now opens a “Who is this?” box. It shows the bank's exact wording with the date, amount and account, and first tells you whether you have paid this business before and which envelope those purchases went to."
+      },
+      {
+        "type": "new",
+        "text": "It then searches OpenStreetMap (shops and places) and Wikipedia (companies) and shows the best answer, or up to three choices marked Strong match, Possible or Weak. You can change the search words and press Search, or press Search the web to look in your own web browser."
+      },
+      {
+        "type": "new",
+        "text": "Choose a name and envelope and press Use this. Only that row changes, nothing is saved until you press Save, and EVBudget offers to make a rule that recognizes the bank's wording next time."
+      },
+      {
+        "type": "improved",
+        "text": "Only a cleaned-up business name and town are sent online: card, phone and reference numbers and the account holder's name that banks add are taken out first. Checks, transfers and payments to people are not searched unless you ask, and the box shows exactly what was sent."
+      },
+      {
+        "type": "fixed",
+        "text": "The old lookup often answered “Shopping” without any real evidence, or suggested an envelope you don't have. An envelope is now filled in only when there is a reason, and only from your own envelopes."
+      },
+      {
+        "type": "fixed",
+        "text": "A rule made from the import review list now also updates the other rows in the list that match the bank's wording, including renaming them."
+      },
+      {
+        "type": "improved",
+        "text": "The Fill envelopes window now has an After fill column that shows what each envelope will hold once you save, with a note underneath saying whether it is still short, on pace, or has reached its goal. It updates as you type."
+      },
+      {
+        "type": "new",
+        "text": "In the Fill envelopes window, a small + button next to each amount puts whatever is still in Unallocated into that envelope. Hover over it to see how much."
+      },
+      {
+        "type": "fixed",
+        "text": "When you reopen a paycheck that is already split, the Fill envelopes window now shows each envelope's balance without that split, and Suggest no longer treats the old split as money the envelopes already have."
+      },
+      {
+        "type": "new",
+        "text": "Envelopes have two new labels: Ahead when an envelope holds more than 10% over what it should have by now, and Over funded when it holds 10% more than it needs when full (that money could go to another envelope). The full set is Overdrawn, Behind, On track, Ahead, Funded and Over funded. Hover over a label to see the dollar amounts."
+      },
+      {
+        "type": "improved",
+        "text": "The Fill envelopes window shows the same labels as the Envelopes tab, using the same rules, so the two always agree. Before, it said “short” even when the Envelopes tab said On track."
+      },
+      {
+        "type": "improved",
+        "text": "Paychecks now say To allocate, Partially allocated or Allocated (instead of To fill, Partially funded and Funded), so Funded only ever describes an envelope."
+      }
+    ]
+  },
+  {
     "version": "4.2",
     "date": "2026-12-05",
     "title": "Bank sync at a glance, and envelope targets after an overspent month",

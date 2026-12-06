@@ -735,6 +735,7 @@ def to_rows(data: Dict[str, Any], host: str, mapping: Dict[str, Dict[str, Any]])
                 "date": day, "raw_name": text, "amount": amount, "check_num": m.group(1) if m else "",
                 "account_type": account_type, "trans_type": trans_type, "source_file": SOURCE_LABEL,
                 "account_name": choice.get("name") or "", "other_texts": texts[1:],
+                "mcc": re.sub(r"\D", "", str(t.get("mcc") or ""))[:4],
             })
     return rows, counts
 

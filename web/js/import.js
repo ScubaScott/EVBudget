@@ -653,7 +653,7 @@ function importRowHtml(r, idx) {
         <td><div class="import-target">${target}</div></td>
         <td>${statusCell}</td>
         <td>${importRuleChips(r)}</td>
-        <td>${locked ? '' : `<button type="button" class="btn-inline-action btn-inline-cancel" title="Look this merchant up online" onclick="importLookup(${idx})">&#128269;</button>`}</td>
+        <td>${locked ? '' : `<button type="button" class="btn-inline-action btn-inline-cancel" title="Who is this? Look up the business behind this payment" onclick="importLookup(${idx})">&#128269;</button>`}</td>
     </tr>`;
 }
 
@@ -761,7 +761,8 @@ async function importSetEnvelope(idx, envelope) {
 
     // Offer to remember the choice for spending rows
     if (r.txn_kind !== 'expense' || !envelope) return;
-    const phrase = (r.name || '').replace(/CHECK #[0-9]+/g, '').trim();
+    // A name picked from "Who is this?" isn't in the bank text, so the rule looks for the bank's own words instead
+    const phrase = r.lookup_phrase || (r.name || '').replace(/CHECK #[0-9]+/g, '').trim();
     if (!phrase) return;
     askMakeRule(phrase, envelope);
 }
@@ -770,10 +771,14 @@ async function importSetEnvelope(idx, envelope) {
 let askRulePending = null;
 let ruleModalOpen = false;
 
-function askMakeRule(phrase, envelope) {
-    askRulePending = { phrase, envelope };
+// phrase: the words the rule looks for. envelope and rename: what it would do; either may be ''.
+function askMakeRule(phrase, envelope, rename) {
+    askRulePending = { phrase, envelope, rename };
+    const does = [];
+    if (rename) does.push(`call it <b>${escapeHtml(rename)}</b>`);
+    if (envelope) does.push(`send it to <b>${escapeHtml(envelope)}</b>`);
     document.getElementById('askRuleText').innerHTML =
-        `Next time <b>${escapeHtml(phrase)}</b> shows up, EVBudget can send it to <b>${escapeHtml(envelope)}</b> for you.`;
+        `Next time <b>${escapeHtml(phrase)}</b> shows up, EVBudget can ${does.join(' and ')} for you.`;
     document.getElementById('askRuleOverlay').classList.add('active');
 }
 
@@ -784,22 +789,28 @@ function closeAskRule() {
 async function askRuleYes() {
     const pending = askRulePending;
     closeAskRule();
-    if (pending) await openRuleModal(pending.phrase, pending.envelope);
+    if (pending) await openRuleModal(pending.phrase, pending.envelope, pending.rename);
 }
 
-async function openRuleModal(phrase, envelope) {
+async function openRuleModal(phrase, envelope, rename) {
     if (ruleModalOpen) return;
     try {
         await loadImportRules();   // fills the envelope list and the rule order
     } catch (err) { /* loadImportRules reports its own error */ }
     resetRuleForm();
     document.getElementById('ruleFindText').value = phrase;
-    document.getElementById('ruleDoEnvelope').checked = true;
-    const sel = document.getElementById('ruleEnvelope');
-    if (![...sel.options].some(o => o.value === envelope)) {
-        sel.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(envelope)}">${escapeHtml(envelope)}</option>`);
+    if (rename) {
+        document.getElementById('ruleDoRename').checked = true;
+        document.getElementById('ruleRenameTo').value = rename;
     }
-    sel.value = envelope;
+    if (envelope) {
+        document.getElementById('ruleDoEnvelope').checked = true;
+        const sel = document.getElementById('ruleEnvelope');
+        if (![...sel.options].some(o => o.value === envelope)) {
+            sel.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(envelope)}">${escapeHtml(envelope)}</option>`);
+        }
+        sel.value = envelope;
+    }
     // The editor form moves into the dialog while it is open
     document.getElementById('ruleModalBody').appendChild(document.getElementById('ruleForm'));
     ruleModalOpen = true;
@@ -824,16 +835,19 @@ function cancelRuleForm() {
     if (ruleModalOpen) closeRuleModal(); else resetRuleForm();
 }
 
-// Rows in the batch being reviewed that the new rule would also send to its envelope
+// Rows in the batch being reviewed that the new rule would also rename or send to its envelope
 function importApplyNewRule(rule, ruleId) {
-    if (rule.filter_type !== 'text' || rule.match_mode !== 'contains' || !rule.phrase || !rule.set_envelope || rule.direction === 'in') return 0;
+    if (rule.filter_type !== 'text' || rule.match_mode !== 'contains' || !rule.phrase || !(rule.set_envelope || rule.set_payee) || rule.direction === 'in') return 0;
     const needle = rule.phrase.toUpperCase();
+    const has = (text) => (text || '').replace(/\s+/g, ' ').toUpperCase().includes(needle);
     let updated = 0;
     importRecords.forEach(o => {
-        if (o.status === 'new' && !o.edited && o.txn_kind === 'expense' && (o.name || '').toUpperCase().includes(needle)) {
-            o.envelope = rule.set_envelope;
+        if (o.status === 'new' && !o.edited && o.txn_kind === 'expense' && (has(o.raw_name) || has(o.name))) {
+            const did = [];
+            if (rule.set_payee) { o.name = rule.set_payee; did.push('rename'); }
+            if (rule.set_envelope) { o.envelope = rule.set_envelope; did.push('→ ' + rule.set_envelope); }
             o.match_source = rule.phrase;
-            o.rules = [{ id: ruleId, name: rule.name || rule.phrase, did: ['→ ' + rule.set_envelope] }];
+            o.rules = [{ id: ruleId, name: rule.name || rule.phrase, did }];
             o.notes = [];
             updated++;
         }
@@ -853,18 +867,37 @@ function importMatchExpense(idx) {
     });
 }
 
-async function importLookup(idx) {
+// "Who is this?" for a row being imported (the dialog itself is in merchant_lookup.js)
+function importLookup(idx) {
     const r = importRecords[idx];
-    showToast(`Looking up "${r.name}"…`);
-    try {
-        const data = await apiPost('/api/import/vendor-lookup', { query: r.name });
-        if (!data.envelope) { showToast('No category suggestion found for ' + r.name); return; }
-        if (confirm(`Web research suggests:\nEnvelope: ${data.envelope}\nConfidence: ${data.confidence}\n${data.snippet || ''}\n\nUse this envelope for "${r.name}"?`)) {
-            if (r.txn_kind !== 'expense') importSetKind(idx, 'expense');
-            importSetEnvelope(idx, data.envelope);
-        }
-    } catch (err) {
-        showToast('Lookup failed: ' + err.message, true);
+    openMerchantLookup({
+        txn_id: r.txn_id, raw_name: r.raw_name, name: r.name, check_num: r.check_num, date: r.date, amount: r.amount,
+        account_name: r.account_name, envelope: r.envelope || '', other_texts: r.other_texts, mcc: r.mcc
+    }, {
+        noEnvelope: INCOME_KINDS.includes(r.txn_kind),
+        envelopeHint: r.txn_kind === 'expense' || r.txn_kind === 'refund' ? '' : 'Choosing an envelope counts this as spending.',
+        onApply: (found) => importApplyLookup(r, found)
+    });
+}
+
+// Puts the chosen name and envelope on that one row (saved with the rest when Save is pressed), then offers a rule
+function importApplyLookup(r, found) {
+    const idx = importRecords.indexOf(r);
+    if (idx < 0) return;
+    const renamed = found.name !== r.name;
+    const moved = !!found.envelope && found.envelope !== (r.envelope || '');
+    if (!renamed && !moved) return;
+    if (moved && r.txn_kind !== 'expense' && r.txn_kind !== 'refund') importSetKind(idx, 'expense');
+    r.name = found.name;
+    if (moved) {
+        r.envelope = found.envelope;
+        if (r.txn_kind === 'refund') r.needs_review = 0;
+    }
+    if (found.rulePhrase) r.lookup_phrase = found.rulePhrase;
+    importTouch(r);
+    importRenderGrid();
+    if (r.txn_kind === 'expense' && found.rulePhrase) {
+        askMakeRule(found.rulePhrase, r.envelope || '', renamed ? found.name : '');
     }
 }
 

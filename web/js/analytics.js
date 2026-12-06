@@ -1355,16 +1355,17 @@ function isFillable(txn) {
     return !!goLiveDate && INCOME_KINDS.includes(txn.txn_kind) && txn.is_included === 1 && txn.date >= goLiveDate;
 }
 
-// A clickable badge that opens the deposit's fill: view or edit it if funded, create it if not
+// A clickable badge that opens the deposit's allocation: view or edit it if allocated, create it if not.
+// A deposit is "allocated" (money put into envelopes); "Funded" is only ever said of an envelope.
 function fillBadgeMarkup(txn) {
     if (!isFillable(txn)) return '';
     const id = escapeHtml(txn.txn_id);
     if (txn.partially_funded) {
-        return `<button type="button" class="kind-badge kind-review kind-link" title="Only part of this deposit has been split across envelopes" onclick="event.stopPropagation(); openAllocModal('${id}')">Partially funded &rsaquo;</button>`;
+        return `<button type="button" class="kind-badge kind-review kind-link" title="Only part of this deposit has been allocated to envelopes" onclick="event.stopPropagation(); openAllocModal('${id}')">Partially allocated &rsaquo;</button>`;
     }
     return txn.funded
-        ? `<button type="button" class="kind-badge kind-refund kind-link" title="View or edit how this deposit was split across envelopes" onclick="event.stopPropagation(); openAllocModal('${id}')">Funded &rsaquo;</button>`
-        : `<button type="button" class="kind-badge kind-review kind-link" title="Split this deposit across envelopes" onclick="event.stopPropagation(); openAllocModal('${id}')">To fill &rsaquo;</button>`;
+        ? `<button type="button" class="kind-badge kind-refund kind-link" title="View or edit how this deposit was allocated to envelopes" onclick="event.stopPropagation(); openAllocModal('${id}')">Allocated &rsaquo;</button>`
+        : `<button type="button" class="kind-badge kind-review kind-link" title="Allocate this deposit to envelopes" onclick="event.stopPropagation(); openAllocModal('${id}')">To allocate &rsaquo;</button>`;
 }
 
 // Shows the fill link inside the transaction editor
@@ -1375,10 +1376,10 @@ function refreshEditFill(txn) {
     if (!show) return;
     const touched = txn.funded || txn.partially_funded;
     document.getElementById('editFillInfo').textContent = txn.funded
-        ? 'This deposit has been split across envelopes.'
-        : txn.partially_funded ? 'Only part of this deposit has been split across envelopes.'
-        : 'This deposit has not been split across envelopes yet.';
-    document.getElementById('editFillBtn').textContent = touched ? 'View or edit fill\u2026' : 'Fill envelopes\u2026';
+        ? 'This deposit has been allocated to envelopes.'
+        : txn.partially_funded ? 'Only part of this deposit has been allocated to envelopes.'
+        : 'This deposit has not been allocated to envelopes yet.';
+    document.getElementById('editFillBtn').textContent = touched ? 'View or edit allocation\u2026' : 'Allocate\u2026';
 }
 
 function openFillFromEditModal() {

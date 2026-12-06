@@ -353,11 +353,15 @@ Let *G* be the go-live date and *D* the "as of" date (default: today).
 - **Bill (accruing up):** Σ over bills of `amount × f_bill`, where `f_bill = (D − cycle_start) / (next_due − cycle_start)` clamped to [0, 1], and `cycle_start = previous_occurrence(rule, before next_due)`. If the bill is paid early, `next_due` moves forward and its share resets to nearly zero. For a $1,800 semi-annual bill halfway through its cycle, the marker is $900.
 - **Goal:** no marker. Status is `saving` below the goal, `reached` at or above it, `open` with no amount, and `overdrawn` below zero; never `behind`.
 
-**Status (for color and sorting):**
+**Status (for color and sorting), checked in this order, first match wins:**
 - `overdrawn`: balance < 0
+- `over_funded`: balance ≥ capacity × 1.1 (never for a capacity of zero)
+- `funded`: balance > 0 and balance ≥ capacity
+- `ahead`: balance > 0 and balance ≥ marker × 1.1
 - `behind`: balance < marker × 0.9
-- `on_track`: balance ≥ marker × 0.9
-- `funded`: balance ≥ capacity
+- `on_track`: everything else (within 10% of the marker)
+
+The 10% lives in `PACE_BAND` and `OVER_BAND` in `ledger.py`. Each envelope's cut-off amounts are sent as `bands`, and the fill window compares against them (`statusFor` in `envelopes.js`), so it always shows the same status the Envelopes tab would.
 
 ### 6.6 Goals (D13)
 Goal envelopes (e.g. "New car", $15,000) are funded through fills, templates or transfers like any other envelope. Once reached, the bar shows a celebration line and the page throws confetti once per goal amount. The real bank transfer to savings stays excluded as `transfer`. A "spend" from a goal envelope happens when the user moves money from savings back to Unallocated (a `transfer` move). Real withdrawals from the savings account stay invisible to the system.
@@ -715,7 +719,7 @@ Phase 4 is built: live envelope balances, paycheck fills, transfers, bill matchi
 - **Guards:** a paycheck that has been filled can't be deleted, excluded, or changed to another kind until its fill is undone (the app asks and does it for you). Amount edits are allowed.
 - **Bill matching:** when imported expenses land in an envelope, a bill is matched on bank text, amount (within tolerance), and date (within the window; ±3 days for weekly). The bill's next due date moves forward one cycle. Estimated bills follow the average of the last 3 payments; one-time bills switch off once paid. Payments can be linked or unlinked by hand.
 - **Envelopes tab:** a fullness chart (bars with a "should have" line, grouped Spending / Bills / Goals, overdrawn shown to the left of zero), a deposits-to-fill list, bills due in 30 days (overdue first, with whether the envelope covers each), an envelope history drawer with running balance, plus Move money and Fund from Unallocated.
-- **Analytics:** income rows show a "Funded" or "To fill" badge.
+- **Analytics:** income rows show an "Allocated", "Partially allocated" or "To allocate" badge.
 
 Tests: 151, run with `python -m unittest discover -s tests`.
 
@@ -749,7 +753,7 @@ Tests: 181.
 
 **Editing rules.** Every rule in the Rules dialog has an Edit button. It loads the rule into the form at the top (description, match text, pattern on or off, and what it does) and the button becomes "Save changes". A rule keeps its place in the order, and switching what it does clears settings that no longer apply. Renames offer to update saved transactions again. A few special built-in rules (for example the statement-credit review flag) have options the form can't show; their Edit button is disabled, and they can still be turned off or replaced with your own.
 
-**Links from deposits to their fill.** Income deposits dated on or after go-live show a clickable "Funded ›" badge (or "To fill ›" if not yet split) on the Spending and Income tabs. Clicking it opens the deposit's fill screen, where the split can be viewed, edited, replaced, or undone. The transaction editor has the same link ("View or edit fill…" / "Fill envelopes…").
+**Links from deposits to their fill.** Income deposits dated on or after go-live show a clickable "Allocated ›" badge ("Partially allocated ›" if only part is split, "To allocate ›" if none) on the Spending and Income tabs. Clicking it opens the deposit's fill screen, where the split can be viewed, edited, replaced, or undone. The transaction editor has the same link ("View or edit allocation…" / "Allocate…"). "Funded" is kept for envelope status only.
 
 ## 20. Audit (v3.4+)
 

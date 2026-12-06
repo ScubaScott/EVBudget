@@ -19,6 +19,12 @@ from .envelopes import ValidationError, to_cents, to_dollars
 INCOME_KINDS = ("paycheck", "other_income")
 SPEND_KINDS = ("expense", "refund")
 
+# Status bands, as a share of the target. Within PACE_BAND of "should have by now" is On track; under it is Behind,
+# over it is Ahead. OVER_BAND past "full" is Over funded. The page only compares against the amounts these give
+# (each envelope's `bands`), so the Envelopes tab and the fill window always agree.
+PACE_BAND = 0.10
+OVER_BAND = 0.10
+
 
 class Conflict(Exception):
     """The request clashes with existing data (the API turns this into a 409)."""
@@ -111,6 +117,37 @@ def _bill_marker_cents(bill: Dict[str, Any], as_of: date, go_live: date) -> floa
     return bill["amount_cents"] * frac
 
 
+def status_bands(marker: Optional[float], capacity: float) -> Dict[str, Optional[int]]:
+    """The cut-off amounts, in whole cents, between one status and the next (None where there is no such line).
+
+    behind_below and ahead_at come from "should have by now"; funded_at and over_at from "full". An envelope with
+    no budget has nothing to be over, so any money in it is just Funded."""
+    has_marker = marker is not None
+    has_cap = capacity > 0
+    return {
+        "behind_below": int(round(marker * (1 - PACE_BAND))) if has_marker else None,
+        "ahead_at": int(round(marker * (1 + PACE_BAND))) if has_marker else None,
+        "funded_at": int(round(capacity)) if has_cap else 0,
+        "over_at": int(round(capacity * (1 + OVER_BAND))) if has_cap else None,
+    }
+
+
+def status_from_bands(balance: int, bands: Dict[str, Optional[int]]) -> str:
+    """Overdrawn, Over funded, Funded, Ahead, Behind or On track, checked in that order. Balance is in cents.
+    web/js/envelopes.js (statusFor) makes the same comparisons for the fill window."""
+    if balance < 0:
+        return "overdrawn"
+    if bands["over_at"] is not None and balance >= bands["over_at"]:
+        return "over_funded"
+    if balance > 0 and balance >= bands["funded_at"]:
+        return "funded"
+    if bands["ahead_at"] is not None and balance > 0 and balance >= bands["ahead_at"]:
+        return "ahead"
+    if bands["behind_below"] is not None and balance < bands["behind_below"]:
+        return "behind"
+    return "on_track"
+
+
 def envelope_states(conn: Any, as_of: date) -> Dict[str, Any]:
     """Everything the Envelopes tab shows: balance, capacity, marker and status for each envelope."""
     G = go_live_date(conn)
@@ -161,16 +198,12 @@ def envelope_states(conn: Any, as_of: date) -> Dict[str, Any]:
             marker = carry_up + budget * (1 - f_month)
             mode = "pace_down"
 
-        if balance < 0:
-            status = "overdrawn"
-        elif e["kind"] == "goal":
-            status = "open" if not goal_info["goal"] else ("reached" if balance >= e["goal_cents"] else "saving")
-        elif balance > 0 and balance >= capacity:  # includes a budget of zero
-            status = "funded"
-        elif marker is not None and balance < marker * 0.9:
-            status = "behind"
+        bands = None if e["kind"] == "goal" else status_bands(marker, capacity)
+        if e["kind"] == "goal":
+            status = "overdrawn" if balance < 0 else (
+                "open" if not goal_info["goal"] else ("reached" if balance >= e["goal_cents"] else "saving"))
         else:
-            status = "on_track"
+            status = status_from_bands(balance, bands)
         due_dates = sorted(b["next_due_date"] for b in active_bills if b["next_due_date"])
         out.append({
             "id": eid, "name": e["name"], "kind": e["kind"], "rollover_mode": e["rollover_mode"], "active": e["active"],
@@ -178,6 +211,7 @@ def envelope_states(conn: Any, as_of: date) -> Dict[str, Any]:
             "marker": None if marker is None else to_dollars(int(round(marker))),
             "gap": None if marker is None else to_dollars(int(round(marker - balance))),
             "carry_in": to_dollars(carry_in), "carry_added": carry_added, "budget": e["effective_budget"], "marker_mode": mode, "status": status,
+            "bands": None if bands is None else {k: None if v is None else to_dollars(v) for k, v in bands.items()},
             "next_due": due_dates[0] if due_dates else None,
             "overdue": any(b["overdue"] for b in active_bills),
             **goal_info,
@@ -316,12 +350,27 @@ def draft_allocation(conn: Any, txn_id: str, as_of: date) -> Dict[str, Any]:
     }
 
 
-def suggest_allocation(conn: Any, amount: float, as_of: date) -> List[Dict[str, Any]]:
+def suggest_allocation(
+    conn: Any, amount: float, as_of: date, exclude_allocation_id: Optional[int] = None
+) -> List[Dict[str, Any]]:
     """Spread money where it's needed most: overdrawn first, then bills, then spending. Goals get
-    what's left, and only once every other envelope is full."""
+    what's left, and only once every other envelope is full.
+
+    When a deposit's split is being edited, pass its allocation id: that split is about to be replaced,
+    so the balances are worked out without it (otherwise every envelope looks fuller than it will be)."""
     states = envelope_states(conn, as_of)
     if not states["enabled"]:
         raise ValidationError("Set up go-live on the Budget tab first")
+    if exclude_allocation_id:
+        old = {
+            int(r["to_envelope_id"]): int(r["total"])
+            for r in conn.execute(
+                """SELECT to_envelope_id, SUM(amount_cents) AS total FROM envelope_moves
+                   WHERE allocation_id = ? AND voided_at IS NULL GROUP BY to_envelope_id""", (int(exclude_allocation_id),))
+        }
+        for e in states["envelopes"]:
+            if e["id"] in old:
+                e["balance"] = to_dollars(to_cents(e["balance"]) - old[e["id"]])
     remaining = to_cents(amount)
     envs = [e for e in states["envelopes"] if e["active"]]
     lines: List[Dict[str, Any]] = []

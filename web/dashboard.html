@@ -1254,10 +1254,10 @@
 
                         <!-- Envelope fill link (income deposits) -->
                         <div class="field-group full-col" id="editFillWrap" style="display: none;">
-                            <label>Envelope fill</label>
+                            <label>Envelope allocation</label>
                             <div class="reimburse-row">
                                 <span id="editFillInfo" class="reimburse-info"></span>
-                                <button type="button" class="btn-bulk-action" id="editFillBtn" onclick="openFillFromEditModal()">View or edit fill&hellip;</button>
+                                <button type="button" class="btn-bulk-action" id="editFillBtn" onclick="openFillFromEditModal()">View or edit allocation&hellip;</button>
                             </div>
                         </div>
 
@@ -1432,6 +1432,52 @@
                 <div class="modal-actions">
                     <button type="button" class="btn-modal-cancel" onclick="closeAskRule()">No thanks</button>
                     <button type="button" class="btn-modal-save" onclick="askRuleYes()">Yes, make a rule</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- "Who is this?": look up the business behind a payment. Opened by openMerchantLookup (merchant_lookup.js) -->
+    <div class="modal-overlay" id="lookupOverlay" onclick="if (event.target === this) closeMerchantLookup()">
+        <div class="modal-container ml-dialog" role="dialog" aria-modal="true" aria-labelledby="lookupTitle">
+            <div class="modal-header">
+                <div class="modal-title-wrap">
+                    <div class="modal-title" id="lookupTitle">Who is this?</div>
+                    <div class="ml-bank" id="lookupBank" title="What the bank sent"></div>
+                </div>
+                <button class="modal-close-btn" onclick="closeMerchantLookup()" title="Close">&times;</button>
+            </div>
+            <div class="modal-body ml-body">
+                <div class="ml-facts" id="lookupFacts"></div>
+                <form onsubmit="merchantSearchAgain(); return false;">
+                    <label class="ml-k" for="lookupQuery">Search for</label>
+                    <div class="ml-search">
+                        <input type="text" id="lookupQuery" class="input-text" maxlength="120" placeholder="Business name, town" title="Change the words and press Search. A comma separates the name from the town.">
+                        <button type="submit" class="btn-refresh" id="lookupSearchBtn">Search</button>
+                    </div>
+                    <div class="ml-small" id="lookupNotes"></div>
+                </form>
+                <div id="lookupHistory"></div>
+                <div class="ml-results" id="lookupResults" aria-live="polite"></div>
+                <div class="ml-apply">
+                    <div>
+                        <label class="ml-k" for="lookupName">Name it</label>
+                        <input type="text" id="lookupName" class="input-text" maxlength="120" oninput="lookupTouched('name')">
+                        <div class="ml-small" id="lookupNameFrom"></div>
+                    </div>
+                    <div id="lookupEnvelopeBox">
+                        <label class="ml-k" for="lookupEnvelope">Envelope</label>
+                        <select id="lookupEnvelope" class="select-input" onchange="lookupTouched('envelope')"></select>
+                        <div class="ml-small" id="lookupEnvFrom"></div>
+                    </div>
+                </div>
+                <div class="ml-small" id="lookupSent"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn-refresh" onclick="merchantSearchWeb()" title="Opens a web search for the words in the search box, in your own web browser">Search the web &#8599;</button>
+                <div class="modal-actions">
+                    <button type="button" class="btn-modal-cancel" onclick="closeMerchantLookup()">Cancel</button>
+                    <button type="button" class="btn-modal-save" id="lookupUse" onclick="merchantUse()">Use this</button>
                 </div>
             </div>
         </div>
@@ -1743,7 +1789,7 @@
                 </div>
                 <div class="table-responsive-container rules-table-wrap">
                     <table class="txn-table income-table">
-                        <thead><tr><th>Envelope</th><th style="text-align:right;">Has now</th><th style="text-align:right;">Should have</th><th style="text-align:right;">Gap</th><th style="width: 140px;">Add ($)</th><th style="width: 44px;"></th></tr></thead>
+                        <thead><tr><th>Envelope</th><th style="text-align:right;" id="allocHasNowHead">Has now</th><th style="text-align:right;">Should have</th><th style="width: 176px;">Add ($)</th><th style="text-align:right;">After fill</th><th style="width: 44px;"></th></tr></thead>
                         <tbody id="allocBody"></tbody>
                     </table>
                 </div>
@@ -2268,6 +2314,7 @@
     <script src="/web/js/lifecycle.js"></script>
     <script src="/web/js/core.js"></script>
     <script src="/web/js/analytics.js"></script>
+    <script src="/web/js/merchant_lookup.js"></script>
     <script src="/web/js/import.js"></script>
     <script src="/web/js/simplefin.js"></script>
     <script src="/web/js/income.js"></script>

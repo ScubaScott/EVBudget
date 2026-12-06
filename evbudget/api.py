@@ -15,7 +15,7 @@ from email.policy import HTTP as HTTP_POLICY
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import VERSION, audit, billmatch, budget, cardbills, cards, import_engine, ledger, income, paths, recurrence, reclassify, rule_engine, rules, store
-from . import folder_picker, income_discovery, releases, simplefin, updater, walkthrough
+from . import folder_picker, income_discovery, merchant_lookup, releases, simplefin, updater, walkthrough
 from . import profiles as profiles_mod
 from . import envelopes as env_mod
 from .http_util import HttpError, Request, Response, Router
@@ -123,6 +123,7 @@ class App:
         self.updater = updater.Updater(paths.ROOT_DIR)
         self.folder_picker = folder_picker.FolderPicker()
         self.simplefin_opener = urllib.request.urlopen   # tests put a fake bank server here
+        self.merchant_search = merchant_lookup.Searcher()   # tests put a fake search service here
         self._sf_fetch: Optional[Dict[str, Any]] = None
 
     @staticmethod
@@ -1206,8 +1207,35 @@ class App:
         finally:
             conn.close()
 
-    def vendor_lookup(self, req: Request) -> Any:
-        return import_engine.lookup_vendor_online(str(req.json().get("query", "")))
+    # ------------------------------------------------------- who was this paid to
+
+    def merchant_info(self, req: Request) -> Any:
+        """What is known about a transaction's merchant. Any screen can ask: it takes the transaction's own fields."""
+        self._need_json(req)
+        body = req.json()
+        txn = body.get("txn")
+        if not isinstance(txn, dict) or not str(txn.get("raw_name") or txn.get("name") or "").strip():
+            raise HttpError(400, "There's no bank text to look up on this transaction.")
+        conn = self.conn()
+        try:
+            return merchant_lookup.lookup(
+                conn, txn, _envelope_names(conn), query=str(body.get("query") or ""),
+                online=bool(body.get("online")), searcher=self.merchant_search)
+        finally:
+            conn.close()
+
+    def web_search(self, req: Request) -> Any:
+        """Open a web search for the given words in the computer's own browser."""
+        self._need_json(req)
+        text = str(req.json().get("query") or "").strip()
+        if not text:
+            raise HttpError(400, "Type something to search for first.")
+        url = merchant_lookup.web_search_url(text)
+        try:
+            webbrowser.open(url)
+        except Exception as exc:
+            raise HttpError(500, f"Couldn't open the browser: {exc}. Go to {url} yourself.")
+        return {"success": True}
 
     # ------------------------------------------------------- bank sync (SimpleFIN)
 
@@ -1949,8 +1977,10 @@ class App:
         return self._ledger_run(lambda c: ledger.draft_allocation(c, txn_id, self._today(req)))
 
     def allocation_suggest(self, req: Request) -> Any:
-        amount = req.json().get("amount", 0)
-        return self._ledger_run(lambda c: {"lines": ledger.suggest_allocation(c, amount, self._today(req))})
+        data = req.json()
+        amount = data.get("amount", 0)
+        replacing = data.get("replace_allocation_id")
+        return self._ledger_run(lambda c: {"lines": ledger.suggest_allocation(c, amount, self._today(req), replacing)})
 
     def allocation_confirm(self, req: Request) -> Any:
         data = req.json()
@@ -2107,7 +2137,8 @@ class App:
         r.add("POST", "/api/import/preview", self.import_preview)
         r.add("POST", "/api/import/commit", self.import_commit)
         r.add("GET", "/api/import/history", self.import_history)
-        r.add("POST", "/api/import/vendor-lookup", self.vendor_lookup)
+        r.add("POST", "/api/merchant-lookup", self.merchant_info)
+        r.add("POST", "/api/web-search", self.web_search)
         r.add("GET", "/api/simplefin/status", self.simplefin_status)
         r.add("POST", "/api/simplefin/connect", self.simplefin_connect)
         r.add("POST", "/api/simplefin/disconnect", self.simplefin_disconnect)
